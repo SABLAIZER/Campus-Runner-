@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
 import {
   AnimatedFlag,
@@ -16,7 +15,10 @@ import {
   createPlayerRig,
   createPotholeObstacle,
   createPureWaterCollectible,
+  createRoadsideShrub,
   createSpectatorStudent,
+  createStormGrate,
+  createStreetLamp,
   createTrotroObstacle,
   createWoodenBarrierObstacle,
 } from './models';
@@ -77,6 +79,7 @@ interface CampusChunk {
   z: number;
   flags: AnimatedFlag[];
   students: THREE.Group[];
+  palmCrowns: THREE.Group[];
   leftSign: THREE.Mesh;
   rightSign: THREE.Mesh;
   appliedZoneIndex: number | null;
@@ -201,6 +204,8 @@ export class CampusRunnerEngine {
   private camera: THREE.PerspectiveCamera;
   private textures: TextureBundle;
   private envRenderTarget: THREE.WebGLRenderTarget;
+  private skyUniforms: { uTime: { value: number } };
+  private dustPoints: THREE.Points;
 
   private player: CharacterRig;
   private lecturer: CharacterRig;
@@ -330,46 +335,186 @@ export class CampusRunnerEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    const skyColor = new THREE.Color(0x88c7eb);
-    this.scene.background = skyColor;
-    this.scene.fog = new THREE.Fog(0x88c7eb, 40, 128);
+    const horizonColor = new THREE.Color(0xf0caa0);
+    this.scene.background = horizonColor;
+    this.scene.fog = new THREE.Fog(0xf0caa0, 44, 134);
 
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 180);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 220);
     this.camera.position.set(0, 4.4, 7.6);
 
-    // Studio reflection environment for metallic coins, glass, rims
+    // Golden-Hour Sky Dome with sun scattering & soft drifting tropical clouds
+    this.skyUniforms = { uTime: { value: 0 } };
+    const skyGeo = new THREE.SphereGeometry(175, 32, 20);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uTime: this.skyUniforms.uTime,
+        uSunDir: { value: new THREE.Vector3(0.45, 0.36, -0.82).normalize() },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(wp.xyz);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        varying vec3 vWorldDir;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash(i);
+          float b = hash(i + vec2(1.0, 0.0));
+          float c = hash(i + vec2(0.0, 1.0));
+          float d = hash(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p *= 2.05;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float h = clamp(dir.y, 0.0, 1.0);
+
+          // Rich tropical golden-hour gradient
+          vec3 zenith = vec3(0.18, 0.44, 0.78);
+          vec3 midSky = vec3(0.46, 0.70, 0.88);
+          vec3 horizon = vec3(0.95, 0.79, 0.62);
+          vec3 groundHaze = vec3(0.76, 0.60, 0.46);
+
+          vec3 col = mix(horizon, midSky, pow(h, 0.45));
+          col = mix(col, zenith, pow(h, 1.15));
+          if (dir.y < 0.0) {
+            col = mix(horizon, groundHaze, clamp(-dir.y * 4.0, 0.0, 1.0));
+          }
+
+          // Sun disc & warm Mie glow halo
+          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+          col += vec3(1.0, 0.76, 0.44) * pow(sunDot, 12.0) * 0.48;
+          col += vec3(1.0, 0.92, 0.72) * pow(sunDot, 180.0) * 1.15;
+
+          // Layered drifting clouds above horizon
+          if (dir.y > 0.02) {
+            vec2 cloudUv = dir.xz / (dir.y + 0.22) * 1.45;
+            cloudUv += vec2(uTime * 0.012, -uTime * 0.008);
+            float c = fbm(cloudUv);
+            float mask = smoothstep(0.48, 0.76, c) * smoothstep(0.02, 0.24, dir.y);
+            vec3 cloudCol = mix(vec3(0.96, 0.87, 0.78), vec3(1.0, 0.97, 0.91), pow(sunDot, 3.0) * 0.65 + 0.35);
+            col = mix(col, cloudCol, mask * 0.68);
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    skyDome.frustumCulled = false;
+    this.scene.add(skyDome);
+
+    // Outdoor golden-hour environment map so coins, glass, Trotro paint & puddles reflect real sky/sun
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x9bc4e2);
+    const envSky = new THREE.Mesh(
+      new THREE.SphereGeometry(20, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0x7ab4e0, side: THREE.BackSide }),
+    );
+    envScene.add(envSky);
+    const envSun = new THREE.Mesh(
+      new THREE.SphereGeometry(2.5, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfff0c2 }),
+    );
+    envSun.position.set(10, 9, -15);
+    envScene.add(envSun);
+    const envHorizon = new THREE.Mesh(
+      new THREE.CylinderGeometry(18, 18, 6, 16, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xf2c997, side: THREE.BackSide }),
+    );
+    envHorizon.position.y = -1;
+    envScene.add(envHorizon);
+    const envGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshBasicMaterial({ color: 0x6b533b }),
+    );
+    envGround.rotation.x = -Math.PI / 2;
+    envGround.position.y = -3.5;
+    envScene.add(envGround);
+
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envRenderTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.envRenderTarget = pmrem.fromScene(envScene, 0.05);
     this.scene.environment = this.envRenderTarget.texture;
     pmrem.dispose();
+    envScene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        (obj.material as THREE.Material).dispose();
+      }
+    });
 
-    // Warm/cool tropical sunlight rig with smooth soft shadows + bounce fill
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x8a6443, 0.98);
+    // Subtle sunlit floating golden dust motes
+    const moteCount = 90;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 18;
+      motePos[i * 3 + 1] = 0.6 + Math.random() * 6.5;
+      motePos[i * 3 + 2] = -Math.random() * 44 + 8;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: 0xffe8b0,
+      size: 0.09,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(moteGeo, moteMat);
+    this.scene.add(this.dustPoints);
+
+    // Warm golden-hour sunlight rig paired with cool sky hemisphere fill
+    const hemi = new THREE.HemisphereLight(0xaad2f5, 0x8a5d3b, 1.05);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff3dc, 1.9);
-    sun.position.set(14, 28, 12);
+    const sun = new THREE.DirectionalLight(0xffe4b3, 2.25);
+    sun.position.set(18, 17, -14);
     sun.castShadow = !this.isSoftwareGl;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
-    sun.shadow.radius = 3.5;
+    sun.shadow.radius = 3.2;
     sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 85;
-    sun.shadow.camera.left = -16;
-    sun.shadow.camera.right = 16;
-    sun.shadow.camera.top = 22;
+    sun.shadow.camera.far = 92;
+    sun.shadow.camera.left = -18;
+    sun.shadow.camera.right = 18;
+    sun.shadow.camera.top = 24;
     sun.shadow.camera.bottom = -28;
     sun.shadow.bias = -0.0003;
-    sun.shadow.normalBias = 0.025;
+    sun.shadow.normalBias = 0.028;
     this.scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(0xfde68a, 0.65);
-    rim.position.set(-14, 12, -24);
+    const rim = new THREE.DirectionalLight(0xffcf86, 0.85);
+    rim.position.set(-14, 10, -22);
     this.scene.add(rim);
 
-    const frontFill = new THREE.DirectionalLight(0xe0f2fe, 0.55);
-    frontFill.position.set(4, 7, -18);
+    const frontFill = new THREE.DirectionalLight(0xdbeafe, 0.58);
+    frontFill.position.set(-6, 9, 14);
     this.scene.add(frontFill);
 
     // Procedural Textures
@@ -426,24 +571,37 @@ export class CampusRunnerEngine {
     roadGeo.rotateX(-Math.PI / 2);
     const roadMat = new THREE.MeshStandardMaterial({
       map: this.textures.road,
-      roughness: 0.86,
-      metalness: 0.04,
+      bumpMap: this.textures.roadBump,
+      bumpScale: 0.032,
+      roughnessMap: this.textures.roadRoughness,
+      roughness: 0.9,
+      metalness: 0.06,
     });
 
     const sidewalkGeo = new THREE.BoxGeometry(3.2, 0.14, CHUNK_LEN);
     const sidewalkMat = new THREE.MeshStandardMaterial({
       map: this.textures.sidewalk,
-      roughness: 0.88,
+      bumpMap: this.textures.sidewalkBump,
+      bumpScale: 0.028,
+      roughness: 0.9,
     });
 
     const curbGeo = new THREE.BoxGeometry(0.28, 0.2, CHUNK_LEN);
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0xe5e0d5, roughness: 0.82 });
+    const curbMat = new THREE.MeshStandardMaterial({
+      map: this.textures.sidewalk,
+      bumpMap: this.textures.sidewalkBump,
+      bumpScale: 0.02,
+      color: 0xd8d1c4,
+      roughness: 0.86,
+    });
 
     const lawnGeo = new THREE.PlaneGeometry(52, CHUNK_LEN);
     lawnGeo.rotateX(-Math.PI / 2);
     const lawnMat = new THREE.MeshStandardMaterial({
       map: this.textures.grass,
-      roughness: 0.94,
+      bumpMap: this.textures.grassBump,
+      bumpScale: 0.045,
+      roughness: 0.96,
     });
 
     const studentPalette: [number, number][] = [
@@ -501,19 +659,38 @@ export class CampusRunnerEngine {
         this.defaultSignMaterials.push(rightSign.material);
       }
 
-      // Palm Trees lining both boulevards
+      // Curved Organic Palm Trees lining both boulevards
+      const palmCrowns: THREE.Group[] = [];
       for (const pz of [-8.5, 4.5]) {
-        const palmL = createPalmTree();
+        const palmL = createPalmTree(this.textures);
         palmL.position.set(-7.6, 0, pz);
         palmL.rotation.y = pz * 0.7;
         palmL.scale.setScalar(0.95 + (i % 2) * 0.14);
         chunkGroup.add(palmL);
+        if (palmL.userData.crown) palmCrowns.push(palmL.userData.crown as THREE.Group);
 
-        const palmR = createPalmTree();
+        const palmR = createPalmTree(this.textures);
         palmR.position.set(7.6, 0, pz - 2.0);
         palmR.rotation.y = pz * -0.9;
         palmR.scale.setScalar(1.0 + ((i + 1) % 2) * 0.12);
         chunkGroup.add(palmR);
+        if (palmR.userData.crown) palmCrowns.push(palmR.userData.crown as THREE.Group);
+      }
+
+      // Streetlamps, planter shrubs & cast-iron storm grates for grounded campus realism
+      for (const side of [-1, 1] as const) {
+        const lamp = createStreetLamp();
+        lamp.position.set(side * 5.05, 0.14, -1.5 + side * 4.5);
+        lamp.rotation.y = side === -1 ? 0 : Math.PI;
+        chunkGroup.add(lamp);
+
+        const shrub = createRoadsideShrub(this.textures);
+        shrub.position.set(side * 8.65, 0, -1.2);
+        chunkGroup.add(shrub);
+
+        const grate = createStormGrate();
+        grate.position.set(side * 4.24, 0.005, 5.5 * side);
+        chunkGroup.add(grate);
       }
 
       const flags: AnimatedFlag[] = [];
@@ -548,6 +725,7 @@ export class CampusRunnerEngine {
         z,
         flags,
         students,
+        palmCrowns,
         leftSign,
         rightSign,
         appliedZoneIndex: null,
@@ -1533,19 +1711,40 @@ export class CampusRunnerEngine {
   }
 
   private animateCampusProps(timeSec: number): void {
-    for (const chunk of this.chunks) {
+    this.skyUniforms.uTime.value = timeSec;
+
+    // Gentle sunlit golden dust drift
+    const dustAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < dustAttr.count; i++) {
+      let y = dustAttr.getY(i) + Math.sin(timeSec * 0.7 + i) * 0.0025;
+      let z = dustAttr.getZ(i) + 0.03;
+      if (z > 10) z = -38;
+      if (y > 7.2) y = 0.8;
+      if (y < 0.5) y = 6.5;
+      dustAttr.setY(i, y);
+      dustAttr.setZ(i, z);
+    }
+    dustAttr.needsUpdate = true;
+
+    for (let ci = 0; ci < this.chunks.length; ci++) {
+      const chunk = this.chunks[ci];
       for (const flag of chunk.flags) {
         const pos = flag.cloth.geometry.attributes.position as THREE.BufferAttribute;
         const base = flag.basePositions;
         for (let i = 0; i < pos.count; i++) {
           const x = base[i * 3];
           const y = base[i * 3 + 1];
-          // Pin left side (x close to 0), wave increases toward right tip
           const factor = Math.max(0, x / 2.6);
           const wave = Math.sin(timeSec * 6.5 - x * 2.4 + y * 0.8) * 0.16 * factor;
           pos.setZ(i, wave);
         }
         pos.needsUpdate = true;
+      }
+
+      for (let pi = 0; pi < chunk.palmCrowns.length; pi++) {
+        const crown = chunk.palmCrowns[pi];
+        crown.rotation.z = Math.sin(timeSec * 1.45 + ci * 0.9 + pi * 1.3) * 0.055;
+        crown.rotation.x = Math.cos(timeSec * 1.1 + ci * 0.6 + pi * 0.8) * 0.035;
       }
 
       for (const student of chunk.students) {
@@ -1659,6 +1858,8 @@ export class CampusRunnerEngine {
     this.greenPartMat.dispose();
     this.bluePartMat.dispose();
     this.redPartMat.dispose();
+    this.dustPoints.geometry.dispose();
+    (this.dustPoints.material as THREE.Material).dispose();
     this.textures.dispose();
     this.envRenderTarget.dispose();
     this.renderer.dispose();
