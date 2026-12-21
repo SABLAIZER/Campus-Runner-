@@ -1,0 +1,1669 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { soundEngine } from './audio';
+import {
+  AnimatedFlag,
+  CharacterRig,
+  createAkuafoHall,
+  createCampusGate,
+  createCoinCollectible,
+  createGhanaFlag,
+  createLectureHall,
+  createLecturerRig,
+  createLowBarrierObstacle,
+  createPalmTree,
+  createPastQuestionsCollectible,
+  createPlayerRig,
+  createPotholeObstacle,
+  createPureWaterCollectible,
+  createSpectatorStudent,
+  createTrotroObstacle,
+  createWoodenBarrierObstacle,
+} from './models';
+import {
+  CHARACTER_SKINS,
+  loadSkinSaveState,
+  saveSkinSaveState,
+  SkinId,
+} from './skins';
+import {
+  createCampusGateTexture,
+  createCampusTextures,
+  createHallSignTexture,
+  TextureBundle,
+} from './textures';
+
+export type GamePhase = 'start' | 'playing' | 'gameover';
+
+export type ObstacleKind = 'trotro' | 'wooden_barrier' | 'pothole' | 'low_barrier';
+export type CollectibleKind = 'coin' | 'past_questions' | 'pure_water';
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  score: number;
+  coins: number;
+  bankedCoins: number;
+  selectedSkin: SkinId;
+  unlockedSkins: SkinId[];
+  hearts: number;
+  speedLevel: number;
+  elapsedSeconds: number;
+  bestScore: number;
+  currentCampus: string | null;
+  eventBanner: string | null;
+  pickupToast: { id: number; text: string; color: 'gold' | 'green' | 'blue' | 'red' } | null;
+}
+
+interface ActiveObstacle {
+  kind: ObstacleKind;
+  lane: number;
+  z: number;
+  mesh: THREE.Group;
+  hit: boolean;
+}
+
+interface ActiveCollectible {
+  kind: CollectibleKind;
+  lane: number;
+  y: number;
+  z: number;
+  mesh: THREE.Group;
+  collected: boolean;
+  phaseOffset: number;
+}
+
+interface CampusChunk {
+  group: THREE.Group;
+  z: number;
+  flags: AnimatedFlag[];
+  students: THREE.Group[];
+  leftSign: THREE.Mesh;
+  rightSign: THREE.Mesh;
+  appliedZoneIndex: number | null;
+}
+
+interface ZoneSignSet {
+  leftTex: THREE.CanvasTexture;
+  leftMat: THREE.MeshStandardMaterial;
+  rightTex: THREE.CanvasTexture;
+  rightMat: THREE.MeshStandardMaterial;
+}
+
+interface BurstParticle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
+
+const LANE_X = [-2.6, 0, 2.6] as const;
+const CHUNK_LEN = 24;
+const CHUNK_COUNT = 7;
+const BASE_SPEED = 14.5;
+const SPEED_STEP = 3.2;
+const MAX_SPEED = 34;
+const GRAVITY = -36;
+const JUMP_VELOCITY = 13.8;
+const SLIDE_DURATION = 0.68;
+const BEST_SCORE_KEY = 'campus_runner_best_score_v1';
+
+const CAMPUS_ZONES: {
+  name: string;
+  bg: string;
+  accent: string;
+  pillar: number;
+  leftHall: string;
+  leftSub: string;
+  rightHall: string;
+  rightSub: string;
+}[] = [
+  {
+    name: 'University of Ghana',
+    bg: '#1e3a8a',
+    accent: '#facc15',
+    pillar: 0x1e3a8a,
+    leftHall: 'AKUAFO HALL',
+    leftSub: 'STUDENT RESIDENCE',
+    rightHall: 'LECTURE HALL',
+    rightSub: 'CENTRAL ACADEMIC BLOCK',
+  },
+  {
+    name: 'KNUST Campus',
+    bg: '#14532d',
+    accent: '#facc15',
+    pillar: 0x14532d,
+    leftHall: 'UNITY HALL',
+    leftSub: 'STUDENT RESIDENCE',
+    rightHall: 'ENGINEERING BLOCK',
+    rightSub: 'LECTURE COMPLEX',
+  },
+  {
+    name: 'University of Cape Coast',
+    bg: '#7c2d12',
+    accent: '#fde047',
+    pillar: 0x7c2d12,
+    leftHall: 'CASFORD HALL',
+    leftSub: 'STUDENT HOSTEL',
+    rightHall: 'LECTURE THEATRE',
+    rightSub: 'SCIENCE FACULTY',
+  },
+  {
+    name: 'Ashesi University',
+    bg: '#7f1d1d',
+    accent: '#fde68a',
+    pillar: 0x7f1d1d,
+    leftHall: 'ASHESI HOSTEL',
+    leftSub: 'CAMPUS RESIDENCE',
+    rightHall: 'ACADEMIC HALL',
+    rightSub: 'ENGINEERING & ARTS',
+  },
+  {
+    name: 'UPSA Campus',
+    bg: '#0f172a',
+    accent: '#38bdf8',
+    pillar: 0x0f172a,
+    leftHall: 'UPSA HOSTEL',
+    leftSub: 'STUDENT RESIDENCE',
+    rightHall: 'LECTURE COMPLEX',
+    rightSub: 'BUSINESS SCHOOL',
+  },
+];
+
+// Pre-allocated math helpers (zero GC in render loop)
+const _camTarget = new THREE.Vector3();
+const _lookTarget = new THREE.Vector3();
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+}
+
+export class CampusRunnerEngine {
+  private container: HTMLElement;
+  private onHudUpdate: (snapshot: HudSnapshot) => void;
+  private onContextLostCallback?: () => void;
+
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private textures: TextureBundle;
+  private envRenderTarget: THREE.WebGLRenderTarget;
+
+  private player: CharacterRig;
+  private lecturer: CharacterRig;
+  private chunks: CampusChunk[] = [];
+  private obstacles: ActiveObstacle[] = [];
+  private collectibles: ActiveCollectible[] = [];
+  private campusGates: {
+    mesh: THREE.Group;
+    tex: THREE.CanvasTexture;
+    z: number;
+    campusName: string;
+    zoneIndex: number;
+    triggered: boolean;
+  }[] = [];
+  private zoneSignMaterials: Map<number, ZoneSignSet> = new Map();
+  private defaultSignMaterials: THREE.Material[] = [];
+  private particles: BurstParticle[] = [];
+
+  private particleGeo = new THREE.OctahedronGeometry(0.11, 0);
+  private goldPartMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  private greenPartMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
+  private bluePartMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  private redPartMat = new THREE.MeshBasicMaterial({ color: 0xf87171 });
+
+  // Game State
+  private phase: GamePhase = 'start';
+  private score = 0;
+  private distanceScoreAcc = 0;
+  private coins = 0;
+  private bankedCoins = 0;
+  private unlockedSkins: SkinId[] = ['default'];
+  private selectedSkin: SkinId = 'default';
+  private skinPreviewOpen = false;
+  private hearts = 3;
+  private bestScore = 0;
+  private elapsedSeconds = 0;
+  private speedLevel = 1;
+  private currentSpeed = BASE_SPEED;
+  private currentCampus: string | null = null;
+  private currentZoneIndex: number | null = null;
+  private authLocked = true;
+  private onRunFinishedCallback?: (data: { bestScore: number; bankedCoins: number }) => void;
+  private onSkinChangedCallback?: (data: {
+    bankedCoins: number;
+    unlockedSkins: SkinId[];
+    selectedSkin: SkinId;
+  }) => void;
+
+  // Player Physics
+  private targetLane = 1;
+  private playerX = 0;
+  private playerY = 0;
+  private playerVy = 0;
+  private isGrounded = true;
+  private slideTimer = 0;
+  private invulnTimer = 0;
+  private lecturerCloseTimer = 0;
+  private shakeTimer = 0;
+  private runCycle = 0;
+
+  // Spawner
+  private nextSpawnZ = -34;
+  private lastTrotroCount = 0;
+  private wavesSinceWater = 0;
+
+  // HUD throttling
+  private bannerTimer = 0;
+  private eventBanner: string | null = null;
+  private toastCounter = 0;
+  private lastHudPushTime = 0;
+  private pendingToast: HudSnapshot['pickupToast'] = null;
+
+  // Loop & Timing
+  private frameId = 0;
+  private lastTime = 0;
+  private disposed = false;
+
+  // Input tracking
+  private swipeStartX = 0;
+  private swipeStartY = 0;
+  private swipeActive = false;
+
+  // Bound listeners
+  private handleResizeBound: () => void;
+  private handleKeyDownBound: (e: KeyboardEvent) => void;
+  private handleTouchStartBound: (e: TouchEvent) => void;
+  private handleTouchMoveBound: (e: TouchEvent) => void;
+  private handleTouchEndBound: () => void;
+  private handlePointerDownBound: (e: PointerEvent) => void;
+  private handlePointerMoveBound: (e: PointerEvent) => void;
+  private handlePointerUpBound: () => void;
+  private handleContextLostBound: (e: Event) => void;
+
+  constructor(
+    container: HTMLElement,
+    onHudUpdate: (snapshot: HudSnapshot) => void,
+    onContextLost?: () => void,
+  ) {
+    this.container = container;
+    this.onHudUpdate = onHudUpdate;
+    this.onContextLostCallback = onContextLost;
+
+    try {
+      const saved = localStorage.getItem(BEST_SCORE_KEY);
+      if (saved) this.bestScore = parseInt(saved, 10) || 0;
+    } catch {
+      this.bestScore = 0;
+    }
+
+    const skinSave = loadSkinSaveState();
+    this.bankedCoins = skinSave.bankedCoins;
+    this.unlockedSkins = skinSave.unlockedSkins;
+    this.selectedSkin = skinSave.selectedSkin;
+
+    this.isSoftwareGl = detectSoftwareWebGL();
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    const skyColor = new THREE.Color(0x88c7eb);
+    this.scene.background = skyColor;
+    this.scene.fog = new THREE.Fog(0x88c7eb, 40, 128);
+
+    const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 180);
+    this.camera.position.set(0, 4.4, 7.6);
+
+    // Studio reflection environment for metallic coins, glass, rims
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envRenderTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    pmrem.dispose();
+
+    // Warm/cool tropical sunlight rig with smooth soft shadows + bounce fill
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x8a6443, 0.98);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff3dc, 1.9);
+    sun.position.set(14, 28, 12);
+    sun.castShadow = !this.isSoftwareGl;
+    sun.shadow.mapSize.width = 2048;
+    sun.shadow.mapSize.height = 2048;
+    sun.shadow.radius = 3.5;
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 85;
+    sun.shadow.camera.left = -16;
+    sun.shadow.camera.right = 16;
+    sun.shadow.camera.top = 22;
+    sun.shadow.camera.bottom = -28;
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.025;
+    this.scene.add(sun);
+
+    const rim = new THREE.DirectionalLight(0xfde68a, 0.65);
+    rim.position.set(-14, 12, -24);
+    this.scene.add(rim);
+
+    const frontFill = new THREE.DirectionalLight(0xe0f2fe, 0.55);
+    frontFill.position.set(4, 7, -18);
+    this.scene.add(frontFill);
+
+    // Procedural Textures
+    this.textures = createCampusTextures(this.renderer.capabilities.getMaxAnisotropy());
+
+    // Characters
+    this.player = createPlayerRig(this.textures, this.selectedSkin);
+    this.scene.add(this.player.root);
+
+    this.lecturer = createLecturerRig(this.textures);
+    this.lecturer.root.position.set(0, 0, 3.8);
+    this.scene.add(this.lecturer.root);
+
+    // Build Campus Chunks
+    this.initCampusChunks();
+
+    // Pre-warm shaders on GPU
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // Bind events
+    this.handleResizeBound = this.onResize.bind(this);
+    this.handleKeyDownBound = this.onKeyDown.bind(this);
+    this.handleTouchStartBound = this.onTouchStart.bind(this);
+    this.handleTouchMoveBound = this.onTouchMove.bind(this);
+    this.handleTouchEndBound = this.onTouchEnd.bind(this);
+    this.handlePointerDownBound = this.onPointerDown.bind(this);
+    this.handlePointerMoveBound = this.onPointerMove.bind(this);
+    this.handlePointerUpBound = this.onPointerUp.bind(this);
+    this.handleContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.onContextLostCallback?.();
+    };
+
+    window.addEventListener('resize', this.handleResizeBound);
+    window.addEventListener('keydown', this.handleKeyDownBound);
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('touchstart', this.handleTouchStartBound, { passive: true });
+    canvas.addEventListener('touchmove', this.handleTouchMoveBound, { passive: false });
+    canvas.addEventListener('touchend', this.handleTouchEndBound, { passive: true });
+    canvas.addEventListener('pointerdown', this.handlePointerDownBound);
+    canvas.addEventListener('pointermove', this.handlePointerMoveBound);
+    canvas.addEventListener('pointerup', this.handlePointerUpBound);
+    canvas.addEventListener('webglcontextlost', this.handleContextLostBound);
+
+    this.pushHud(true);
+    this.lastTime = performance.now();
+    this.scheduleNextFrame();
+  }
+
+  private initCampusChunks(): void {
+    const roadGeo = new THREE.PlaneGeometry(9.0, CHUNK_LEN);
+    roadGeo.rotateX(-Math.PI / 2);
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: this.textures.road,
+      roughness: 0.86,
+      metalness: 0.04,
+    });
+
+    const sidewalkGeo = new THREE.BoxGeometry(3.2, 0.14, CHUNK_LEN);
+    const sidewalkMat = new THREE.MeshStandardMaterial({
+      map: this.textures.sidewalk,
+      roughness: 0.88,
+    });
+
+    const curbGeo = new THREE.BoxGeometry(0.28, 0.2, CHUNK_LEN);
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0xe5e0d5, roughness: 0.82 });
+
+    const lawnGeo = new THREE.PlaneGeometry(52, CHUNK_LEN);
+    lawnGeo.rotateX(-Math.PI / 2);
+    const lawnMat = new THREE.MeshStandardMaterial({
+      map: this.textures.grass,
+      roughness: 0.94,
+    });
+
+    const studentPalette: [number, number][] = [
+      [0xfacc15, 0x1e293b],
+      [0xdc2626, 0x1e3a8a],
+      [0x2563eb, 0x334155],
+      [0xf8fafc, 0x166534],
+      [0xea580c, 0x18181b],
+    ];
+
+    for (let i = 0; i < CHUNK_COUNT; i++) {
+      const chunkGroup = new THREE.Group();
+      const z = CHUNK_LEN - i * CHUNK_LEN;
+      chunkGroup.position.z = z;
+
+      const road = new THREE.Mesh(roadGeo, roadMat);
+      road.position.y = 0;
+      road.receiveShadow = true;
+      chunkGroup.add(road);
+
+      // Left & Right Curbs + Sidewalks + Lawns
+      for (const side of [-1, 1] as const) {
+        const curb = new THREE.Mesh(curbGeo, curbMat);
+        curb.position.set(side * 4.64, 0.1, 0);
+        curb.receiveShadow = true;
+        chunkGroup.add(curb);
+
+        const sw = new THREE.Mesh(sidewalkGeo, sidewalkMat);
+        sw.position.set(side * 6.38, 0.07, 0);
+        sw.receiveShadow = true;
+        chunkGroup.add(sw);
+
+        const lawn = new THREE.Mesh(lawnGeo, lawnMat);
+        lawn.position.set(side * 33.8, -0.02, 0);
+        lawn.receiveShadow = true;
+        chunkGroup.add(lawn);
+      }
+
+      // Hostel / Hall on Left (x = -14.2) & Academic Block on Right (x = +14.2)
+      const akuafo = createAkuafoHall(this.textures);
+      akuafo.position.set(-14.2, 0, 0);
+      chunkGroup.add(akuafo);
+      const leftSign = akuafo.userData.signMesh as THREE.Mesh;
+      leftSign.visible = false;
+      if (leftSign.material instanceof THREE.Material) {
+        this.defaultSignMaterials.push(leftSign.material);
+      }
+
+      const lecture = createLectureHall(this.textures);
+      lecture.position.set(14.2, 0, 0);
+      chunkGroup.add(lecture);
+      const rightSign = lecture.userData.signMesh as THREE.Mesh;
+      rightSign.visible = false;
+      if (rightSign.material instanceof THREE.Material) {
+        this.defaultSignMaterials.push(rightSign.material);
+      }
+
+      // Palm Trees lining both boulevards
+      for (const pz of [-8.5, 4.5]) {
+        const palmL = createPalmTree();
+        palmL.position.set(-7.6, 0, pz);
+        palmL.rotation.y = pz * 0.7;
+        palmL.scale.setScalar(0.95 + (i % 2) * 0.14);
+        chunkGroup.add(palmL);
+
+        const palmR = createPalmTree();
+        palmR.position.set(7.6, 0, pz - 2.0);
+        palmR.rotation.y = pz * -0.9;
+        palmR.scale.setScalar(1.0 + ((i + 1) % 2) * 0.12);
+        chunkGroup.add(palmR);
+      }
+
+      const flags: AnimatedFlag[] = [];
+      if (i % 2 === 0) {
+        const flagL = createGhanaFlag(this.textures);
+        flagL.group.position.set(-5.6, 0, -2.5);
+        chunkGroup.add(flagL.group);
+        flags.push(flagL);
+      } else {
+        const flagR = createGhanaFlag(this.textures);
+        flagR.group.position.set(5.6, 0, -2.5);
+        flagR.group.rotation.y = Math.PI;
+        chunkGroup.add(flagR.group);
+        flags.push(flagR);
+      }
+
+      // Students watching & cheering along sidewalks
+      const students: THREE.Group[] = [];
+      for (let s = 0; s < 3; s++) {
+        const side = s % 2 === 0 ? -1 : 1;
+        const [shirt, pants] = studentPalette[(i + s) % studentPalette.length];
+        const student = createSpectatorStudent(shirt, pants, -side);
+        student.position.set(side * (6.2 + (s % 2) * 0.5), 0.14, -8 + s * 7.5);
+        student.userData.bouncePhase = i * 1.4 + s * 2.1;
+        chunkGroup.add(student);
+        students.push(student);
+      }
+
+      this.scene.add(chunkGroup);
+      this.chunks.push({
+        group: chunkGroup,
+        z,
+        flags,
+        students,
+        leftSign,
+        rightSign,
+        appliedZoneIndex: null,
+      });
+    }
+  }
+
+  private getZoneSignMaterials(zoneIndex: number): ZoneSignSet {
+    const cached = this.zoneSignMaterials.get(zoneIndex);
+    if (cached) return cached;
+
+    const zone = CAMPUS_ZONES[zoneIndex];
+    const leftTex = createHallSignTexture(
+      zone.leftHall,
+      zone.leftSub,
+      '#7c2020',
+      zone.accent,
+      '#f7d167',
+    );
+    const leftMat = new THREE.MeshStandardMaterial({ map: leftTex, roughness: 0.45 });
+
+    const rightTex = createHallSignTexture(
+      zone.rightHall,
+      zone.rightSub,
+      zone.bg,
+      zone.accent,
+      '#bae6fd',
+    );
+    const rightMat = new THREE.MeshStandardMaterial({ map: rightTex, roughness: 0.42 });
+
+    const set: ZoneSignSet = { leftTex, leftMat, rightTex, rightMat };
+    this.zoneSignMaterials.set(zoneIndex, set);
+    return set;
+  }
+
+  // ---------- GAME FLOW & SKINS ----------
+
+  public setAuthLocked(locked: boolean): void {
+    this.authLocked = locked;
+  }
+
+  public setSyncCallbacks(callbacks: {
+    onRunFinished?: (data: { bestScore: number; bankedCoins: number }) => void;
+    onSkinChanged?: (data: {
+      bankedCoins: number;
+      unlockedSkins: SkinId[];
+      selectedSkin: SkinId;
+    }) => void;
+  }): void {
+    this.onRunFinishedCallback = callbacks.onRunFinished;
+    this.onSkinChangedCallback = callbacks.onSkinChanged;
+  }
+
+  public hydrateProgress(progress: {
+    bestScore: number;
+    bankedCoins: number;
+    unlockedSkins: SkinId[];
+    selectedSkin: SkinId;
+  }): void {
+    this.bestScore = Math.max(0, Math.floor(progress.bestScore));
+    this.bankedCoins = Math.max(0, Math.floor(progress.bankedCoins));
+    this.unlockedSkins = progress.unlockedSkins.includes('default')
+      ? [...progress.unlockedSkins]
+      : ['default', ...progress.unlockedSkins];
+    this.selectedSkin = this.unlockedSkins.includes(progress.selectedSkin)
+      ? progress.selectedSkin
+      : 'default';
+
+    try {
+      localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
+    } catch {
+      // ignore storage errors
+    }
+    saveSkinSaveState({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+
+    this.swapPlayerSkin(this.selectedSkin);
+    this.pushHud(true);
+  }
+
+  public setSkinPreviewOpen(open: boolean): void {
+    this.skinPreviewOpen = open;
+  }
+
+  public selectOrUnlockSkin(skinId: SkinId): boolean {
+    if (this.authLocked) return false;
+    soundEngine.unlock();
+    const skin = CHARACTER_SKINS.find((s) => s.id === skinId);
+    if (!skin) return false;
+
+    const alreadyUnlocked = this.unlockedSkins.includes(skinId);
+    if (alreadyUnlocked) {
+      this.selectedSkin = skinId;
+      soundEngine.playEquip();
+    } else {
+      if (this.bankedCoins < skin.cost) return false;
+      this.bankedCoins -= skin.cost;
+      this.unlockedSkins = [...this.unlockedSkins, skinId];
+      this.selectedSkin = skinId;
+      soundEngine.playUnlock();
+      this.spawnBurst(this.playerX, this.playerY + 1.1, 0, 'gold', 16);
+    }
+
+    saveSkinSaveState({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+    this.onSkinChangedCallback?.({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+
+    this.swapPlayerSkin(this.selectedSkin);
+    this.pushHud(true);
+    return true;
+  }
+
+  private swapPlayerSkin(skinId: SkinId): void {
+    const pos = this.player.root.position.clone();
+    const rot = this.player.root.rotation.clone();
+    this.scene.remove(this.player.root);
+    this.player.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material?.dispose();
+        }
+      }
+    });
+
+    this.player = createPlayerRig(this.textures, skinId);
+    this.player.root.position.copy(pos);
+    this.player.root.rotation.copy(rot);
+    this.scene.add(this.player.root);
+  }
+
+  public startGame(): void {
+    if (this.authLocked) return;
+    soundEngine.unlock();
+    this.skinPreviewOpen = false;
+    this.resetRunState();
+    this.phase = 'playing';
+    this.triggerBanner('RUN! DODGE THE LECTURER!');
+    this.pushHud(true);
+  }
+
+  public goHome(): void {
+    this.resetRunState();
+    this.phase = 'start';
+    this.pushHud(true);
+  }
+
+  private resetRunState(): void {
+    // Clear dynamic obstacles & collectibles
+    for (const obs of this.obstacles) this.scene.remove(obs.mesh);
+    this.obstacles = [];
+    for (const col of this.collectibles) this.scene.remove(col.mesh);
+    this.collectibles = [];
+    for (const p of this.particles) this.scene.remove(p.mesh);
+    this.particles = [];
+    for (const g of this.campusGates) {
+      this.scene.remove(g.mesh);
+      g.tex.dispose();
+    }
+    this.campusGates = [];
+
+    // Reset chunk positions & hide all hall/hostel signs until entering an area
+    for (let i = 0; i < this.chunks.length; i++) {
+      const z = CHUNK_LEN - i * CHUNK_LEN;
+      this.chunks[i].z = z;
+      this.chunks[i].group.position.z = z;
+      this.chunks[i].leftSign.visible = false;
+      this.chunks[i].rightSign.visible = false;
+      this.chunks[i].appliedZoneIndex = null;
+    }
+
+    this.score = 0;
+    this.distanceScoreAcc = 0;
+    this.coins = 0;
+    this.hearts = 3;
+    this.elapsedSeconds = 0;
+    this.speedLevel = 1;
+    this.currentSpeed = BASE_SPEED;
+    this.currentCampus = null;
+    this.currentZoneIndex = null;
+
+    this.targetLane = 1;
+    this.playerX = 0;
+    this.playerY = 0;
+    this.playerVy = 0;
+    this.isGrounded = true;
+    this.slideTimer = 0;
+    this.invulnTimer = 0;
+    this.lecturerCloseTimer = 0;
+    this.shakeTimer = 0;
+    this.nextSpawnZ = -34;
+    this.wavesSinceWater = 0;
+    this.eventBanner = null;
+    this.bannerTimer = 0;
+    this.pendingToast = null;
+
+    this.player.root.visible = true;
+    this.player.root.position.set(0, 0, 0);
+    this.player.root.rotation.set(0, 0, 0);
+    this.lecturer.root.position.set(0, 0, 3.8);
+  }
+
+  // ---------- CONTROLS ----------
+
+  public moveLane(delta: -1 | 1): void {
+    if (this.phase !== 'playing') return;
+    const next = Math.max(0, Math.min(2, this.targetLane + delta));
+    if (next !== this.targetLane) {
+      this.targetLane = next;
+      soundEngine.playLaneSwitch();
+    }
+  }
+
+  public jump(): void {
+    if (this.phase !== 'playing') return;
+    if (this.isGrounded) {
+      this.playerVy = JUMP_VELOCITY;
+      this.isGrounded = false;
+      this.slideTimer = 0;
+      soundEngine.playJump();
+    }
+  }
+
+  public slide(): void {
+    if (this.phase !== 'playing') return;
+    if (!this.isGrounded) {
+      // Fast-fall straight into slide!
+      this.playerVy = Math.min(this.playerVy, -26);
+    }
+    if (this.slideTimer <= 0.1) {
+      soundEngine.playSlide();
+    }
+    this.slideTimer = SLIDE_DURATION;
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (this.authLocked) return;
+    if (this.phase !== 'playing') {
+      if ((e.code === 'Space' || e.code === 'Enter') && this.phase === 'start') {
+        e.preventDefault();
+        this.startGame();
+      }
+      return;
+    }
+
+    switch (e.code) {
+      case 'ArrowLeft':
+      case 'KeyA':
+        e.preventDefault();
+        this.moveLane(-1);
+        break;
+      case 'ArrowRight':
+      case 'KeyD':
+        e.preventDefault();
+        this.moveLane(1);
+        break;
+      case 'ArrowUp':
+      case 'KeyW':
+      case 'Space':
+        e.preventDefault();
+        this.jump();
+        break;
+      case 'ArrowDown':
+      case 'KeyS':
+        e.preventDefault();
+        this.slide();
+        break;
+    }
+  }
+
+  private onTouchStart(e: TouchEvent): void {
+    if (e.touches.length === 0) return;
+    this.swipeStartX = e.touches[0].clientX;
+    this.swipeStartY = e.touches[0].clientY;
+    this.swipeActive = true;
+  }
+
+  private onTouchMove(e: TouchEvent): void {
+    if (!this.swipeActive || e.touches.length === 0) return;
+    if (this.phase === 'playing') {
+      e.preventDefault();
+    }
+    const dx = e.touches[0].clientX - this.swipeStartX;
+    const dy = e.touches[0].clientY - this.swipeStartY;
+    this.evaluateSwipe(dx, dy);
+  }
+
+  private onTouchEnd(): void {
+    this.swipeActive = false;
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'touch') return;
+    this.swipeStartX = e.clientX;
+    this.swipeStartY = e.clientY;
+    this.swipeActive = true;
+  }
+
+  private onPointerMove(e: PointerEvent): void {
+    if (e.pointerType === 'touch' || !this.swipeActive) return;
+    const dx = e.clientX - this.swipeStartX;
+    const dy = e.clientY - this.swipeStartY;
+    this.evaluateSwipe(dx, dy);
+  }
+
+  private onPointerUp(): void {
+    this.swipeActive = false;
+  }
+
+  private evaluateSwipe(dx: number, dy: number): void {
+    const threshold = 26;
+    if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
+    this.swipeActive = false;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      this.moveLane(dx > 0 ? 1 : -1);
+    } else {
+      if (dy < 0) this.jump();
+      else this.slide();
+    }
+  }
+
+  // ---------- SPAWNING ----------
+
+  private spawnWave(z: number): void {
+    const lanes = [0, 1, 2];
+    // Shuffle lanes
+    for (let i = lanes.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
+    }
+
+    const patternRoll = Math.random();
+    const types: ObstacleKind[] = ['trotro', 'wooden_barrier', 'pothole', 'low_barrier'];
+
+    if (patternRoll < 0.36) {
+      // Single obstacle in 1 lane + coin line in another lane
+      const obsLane = lanes[0];
+      const kind = types[Math.floor(Math.random() * types.length)];
+      this.createObstacle(kind, obsLane, z);
+
+      const coinLane = lanes[1];
+      this.spawnCoinLine(coinLane, z + 2, 4, 2.2);
+
+      // Maybe Past Questions or Pure Water in lane 2
+      this.maybeSpawnSpecialCollectible(lanes[2], z);
+    } else if (patternRoll < 0.72) {
+      // Two obstacles leaving 1 guaranteed safe / contrasting lane
+      const kind1 = types[Math.floor(Math.random() * types.length)];
+      let kind2 = types[Math.floor(Math.random() * types.length)];
+      // Never spawn 2 Trotros at once with a 3rd blocked; keep at most 1-2 Trotros max
+      if (kind1 === 'trotro' && kind2 === 'trotro' && this.lastTrotroCount > 0) {
+        kind2 = 'wooden_barrier';
+      }
+      this.lastTrotroCount = kind1 === 'trotro' || kind2 === 'trotro' ? 1 : 0;
+
+      this.createObstacle(kind1, lanes[0], z);
+      this.createObstacle(kind2, lanes[1], z);
+
+      // Rewarding collectibles in the clear lane (lanes[2]) or arched over jumpable obstacles!
+      if (kind1 === 'wooden_barrier' || kind1 === 'pothole') {
+        this.spawnCoinArc(lanes[0], z);
+      } else if (kind1 === 'low_barrier') {
+        this.spawnLowCoinLine(lanes[0], z);
+      }
+      this.spawnCoinLine(lanes[2], z + 2, 3, 2.3);
+      this.maybeSpawnSpecialCollectible(lanes[2], z - 5);
+    } else {
+      // Three-lane hurdle challenge (no Trotro here so player can jump/slide any lane!)
+      const hurdleKinds: ObstacleKind[] = ['wooden_barrier', 'pothole', 'low_barrier'];
+      for (let i = 0; i < 3; i++) {
+        const hk = hurdleKinds[Math.floor(Math.random() * hurdleKinds.length)];
+        this.createObstacle(hk, i, z);
+        if (hk === 'low_barrier') {
+          this.spawnLowCoinLine(i, z);
+        } else if (i === lanes[0]) {
+          this.spawnCoinArc(i, z);
+        }
+      }
+      this.maybeSpawnSpecialCollectible(lanes[1], z - 4.5);
+    }
+  }
+
+  private createObstacle(kind: ObstacleKind, lane: number, z: number): void {
+    let mesh: THREE.Group;
+    switch (kind) {
+      case 'trotro':
+        mesh = createTrotroObstacle(this.textures);
+        break;
+      case 'wooden_barrier':
+        mesh = createWoodenBarrierObstacle(this.textures);
+        break;
+      case 'pothole':
+        mesh = createPotholeObstacle();
+        break;
+      case 'low_barrier':
+        mesh = createLowBarrierObstacle(this.textures);
+        break;
+    }
+    mesh.position.set(LANE_X[lane], 0, z);
+    this.scene.add(mesh);
+    this.obstacles.push({ kind, lane, z, mesh, hit: false });
+  }
+
+  private spawnCoinLine(lane: number, startZ: number, count: number, spacing: number): void {
+    for (let i = 0; i < count; i++) {
+      this.addCollectible('coin', lane, 0.95, startZ - i * spacing);
+    }
+  }
+
+  private spawnLowCoinLine(lane: number, centerZ: number): void {
+    for (let i = -1; i <= 1; i++) {
+      this.addCollectible('coin', lane, 0.52, centerZ + i * 1.8);
+    }
+  }
+
+  private spawnCoinArc(lane: number, centerZ: number): void {
+    const offsets = [
+      [-2.2, 1.1],
+      [-1.1, 1.85],
+      [0, 2.25],
+      [1.1, 1.85],
+      [2.2, 1.1],
+    ];
+    for (const [dz, y] of offsets) {
+      this.addCollectible('coin', lane, y, centerZ + dz);
+    }
+  }
+
+  private maybeSpawnSpecialCollectible(lane: number, z: number): void {
+    this.wavesSinceWater++;
+    const needHeart = this.hearts < 3;
+    const waterChance = needHeart ? 0.24 : 0.08;
+
+    if (this.wavesSinceWater >= 4 && Math.random() < waterChance) {
+      this.addCollectible('pure_water', lane, 1.05, z);
+      this.wavesSinceWater = 0;
+    } else if (Math.random() < 0.26) {
+      this.addCollectible('past_questions', lane, 1.1, z);
+    }
+  }
+
+  private addCollectible(kind: CollectibleKind, lane: number, y: number, z: number): void {
+    let mesh: THREE.Group;
+    if (kind === 'coin') mesh = createCoinCollectible();
+    else if (kind === 'past_questions') mesh = createPastQuestionsCollectible(this.textures);
+    else mesh = createPureWaterCollectible(this.textures);
+
+    mesh.position.set(LANE_X[lane], y, z);
+    this.scene.add(mesh);
+    this.collectibles.push({
+      kind,
+      lane,
+      y,
+      z,
+      mesh,
+      collected: false,
+      phaseOffset: Math.random() * Math.PI * 2,
+    });
+  }
+
+  // ---------- PARTICLES & FEEDBACK ----------
+
+  private spawnBurst(x: number, y: number, z: number, color: 'gold' | 'green' | 'blue' | 'red', count = 10): void {
+    const mat =
+      color === 'gold'
+        ? this.goldPartMat
+        : color === 'green'
+          ? this.greenPartMat
+          : color === 'blue'
+            ? this.bluePartMat
+            : this.redPartMat;
+
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      mesh.position.set(x, y, z);
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: (Math.random() - 0.5) * 6.5,
+        vy: 2.0 + Math.random() * 5.0,
+        vz: (Math.random() - 0.5) * 6.5,
+        life: 0.45 + Math.random() * 0.2,
+        maxLife: 0.65,
+      });
+    }
+  }
+
+  private triggerBanner(text: string): void {
+    this.eventBanner = text;
+    this.bannerTimer = 2.2;
+  }
+
+  private triggerToast(text: string, color: 'gold' | 'green' | 'blue' | 'red'): void {
+    this.toastCounter++;
+    this.pendingToast = { id: this.toastCounter, text, color };
+    this.pushHud(true);
+  }
+
+  // ---------- UPDATE LOOP ----------
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => this.tick());
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (typeof gl.fenceSync === 'function') {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (this.disposed) return;
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          this.frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          this.frameId = window.setTimeout(cb, 80);
+        }
+      };
+      this.frameId = window.setTimeout(poll, 5);
+    } else {
+      this.frameId = window.setTimeout(cb, 80);
+    }
+  }
+
+  private tick(): void {
+    if (this.disposed) return;
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    this.lastTime = now;
+
+    this.update(dt, now * 0.001);
+    this.renderer.render(this.scene, this.camera);
+    this.scheduleNextFrame();
+  }
+
+  private update(dt: number, timeSec: number): void {
+    // Animate Ghana flags & cheering spectators regardless of phase
+    this.animateCampusProps(timeSec);
+    this.updateParticles(dt);
+
+    if (this.phase === 'start') {
+      // Lively idle warm-up pose on campus road
+      this.runCycle += dt * 4.5;
+      this.animateRunner(this.player, this.runCycle, 0, false, false);
+      this.animateRunner(this.lecturer, this.runCycle + 0.8, 0, false, true);
+
+      if (this.skinPreviewOpen) {
+        // Front-3/4 wardrobe preview camera so player sees outfit & accessories clearly
+        const orbitX = Math.sin(timeSec * 0.65) * 0.75 + 1.15;
+        _camTarget.set(orbitX, 1.85, -3.35);
+        this.camera.position.lerp(_camTarget, 1 - Math.exp(-5 * dt));
+        _lookTarget.set(0, 1.0, 0);
+        this.camera.lookAt(_lookTarget);
+      } else {
+        // Gentle cinematic idle camera sway behind player & lecturer
+        const swayX = Math.sin(timeSec * 0.55) * 1.4;
+        _camTarget.set(swayX, 3.8, 7.8);
+        this.camera.position.lerp(_camTarget, 1 - Math.exp(-3 * dt));
+        _lookTarget.set(0, 1.4, -8);
+        this.camera.lookAt(_lookTarget);
+      }
+      return;
+    }
+
+    if (this.phase === 'gameover') {
+      // Lecturer catches up and looms angrily behind player
+      this.lecturer.root.position.z = THREE.MathUtils.damp(this.lecturer.root.position.z, 1.15, 7, dt);
+      this.lecturer.root.position.x = THREE.MathUtils.damp(this.lecturer.root.position.x, this.playerX, 7, dt);
+      this.animateRunner(this.lecturer, timeSec * 10, 0, false, true);
+      this.player.body.position.y = THREE.MathUtils.damp(this.player.body.position.y, 0.72, 6, dt);
+      this.player.body.rotation.x = THREE.MathUtils.damp(this.player.body.rotation.x, -0.25, 6, dt);
+
+      _camTarget.set(this.playerX + 1.9, 2.7, 5.4);
+      this.camera.position.lerp(_camTarget, 1 - Math.exp(-4 * dt));
+      _lookTarget.set(this.playerX, 1.3, 0.3);
+      this.camera.lookAt(_lookTarget);
+      return;
+    }
+
+    // ---- PLAYING STATE ----
+    this.elapsedSeconds += dt;
+
+    // Speed increases & enter new campus every 30 seconds!
+    const newLevel = 1 + Math.floor(this.elapsedSeconds / 30);
+    if (newLevel > this.speedLevel) {
+      this.speedLevel = newLevel;
+      this.currentSpeed = Math.min(MAX_SPEED, BASE_SPEED + (this.speedLevel - 1) * SPEED_STEP);
+      soundEngine.playSpeedUp();
+
+      const zoneIndex = (this.speedLevel - 2) % CAMPUS_ZONES.length;
+      const zone = CAMPUS_ZONES[zoneIndex];
+      const tex = createCampusGateTexture(zone.name, zone.bg, zone.accent);
+      const gateMesh = createCampusGate(tex, zone.pillar);
+      const spawnZ = -48;
+      gateMesh.position.set(0, 0, spawnZ);
+      this.scene.add(gateMesh);
+      this.campusGates.push({
+        mesh: gateMesh,
+        tex,
+        z: spawnZ,
+        campusName: zone.name,
+        zoneIndex,
+        triggered: false,
+      });
+
+      this.triggerBanner(`SPEED UP! LEVEL ${this.speedLevel}`);
+      this.pushHud(true);
+    }
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0) {
+        this.eventBanner = null;
+        this.pushHud(true);
+      }
+    }
+
+    // Passive distance score
+    this.distanceScoreAcc += dt * (this.currentSpeed * 0.75);
+    if (this.distanceScoreAcc >= 1) {
+      const pts = Math.floor(this.distanceScoreAcc);
+      this.distanceScoreAcc -= pts;
+      this.score += pts;
+    }
+
+    // Player horizontal lane damping + lean
+    const desiredX = LANE_X[this.targetLane];
+    const prevX = this.playerX;
+    this.playerX = THREE.MathUtils.damp(this.playerX, desiredX, 15, dt);
+    const vx = (this.playerX - prevX) / dt;
+    this.player.root.position.x = this.playerX;
+    this.player.root.rotation.z = THREE.MathUtils.clamp(-vx * 0.035, -0.28, 0.28);
+
+    // Jump & Gravity
+    if (!this.isGrounded) {
+      this.playerVy += GRAVITY * dt;
+      this.playerY += this.playerVy * dt;
+      if (this.playerY <= 0) {
+        this.playerY = 0;
+        this.playerVy = 0;
+        this.isGrounded = true;
+      }
+    }
+    this.player.root.position.y = this.playerY;
+
+    // Shadow shrinks slightly during jump
+    const shadowScale = Math.max(0.45, 1 - this.playerY * 0.18);
+    this.player.shadow.position.y = 0.025 - this.playerY;
+    this.player.shadow.scale.setScalar(shadowScale);
+
+    // Slide timer
+    if (this.slideTimer > 0) {
+      this.slideTimer = Math.max(0, this.slideTimer - dt);
+    }
+
+    // Invulnerability blink
+    if (this.invulnTimer > 0) {
+      this.invulnTimer -= dt;
+      this.player.root.visible = Math.floor(this.invulnTimer * 18) % 2 === 0;
+      if (this.invulnTimer <= 0) this.player.root.visible = true;
+    }
+
+    // Animate Player & Angry Lecturer
+    this.runCycle += dt * (this.currentSpeed * 0.78);
+    const isSliding = this.slideTimer > 0 && this.isGrounded;
+    this.animateRunner(this.player, this.runCycle, this.playerY, isSliding, false);
+
+    if (this.lecturerCloseTimer > 0) this.lecturerCloseTimer -= dt;
+    const lecturerTargetZ = this.lecturerCloseTimer > 0 ? 1.75 : 3.85;
+    this.lecturer.root.position.z = THREE.MathUtils.damp(this.lecturer.root.position.z, lecturerTargetZ, 4.5, dt);
+    this.lecturer.root.position.x = THREE.MathUtils.damp(this.lecturer.root.position.x, this.playerX * 0.85, 6, dt);
+    this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
+
+    // Move Campus Chunks toward camera (+Z) and recycle
+    const moveZ = this.currentSpeed * dt;
+    let minZ = Infinity;
+    for (const chunk of this.chunks) {
+      chunk.z += moveZ;
+      if (chunk.z < minZ) minZ = chunk.z;
+    }
+    for (const chunk of this.chunks) {
+      if (chunk.z > CHUNK_LEN * 1.45) {
+        chunk.z = minZ - CHUNK_LEN;
+        minZ = chunk.z;
+      }
+      chunk.group.position.z = chunk.z;
+    }
+
+    // Move Campus Gates & show campus + hall names once player enters the area
+    for (let i = this.campusGates.length - 1; i >= 0; i--) {
+      const gate = this.campusGates[i];
+      gate.z += moveZ;
+      gate.mesh.position.z = gate.z;
+
+      if (!gate.triggered && gate.z >= -1.5) {
+        gate.triggered = true;
+        this.currentCampus = gate.campusName;
+        this.currentZoneIndex = gate.zoneIndex;
+        this.triggerBanner(`WELCOME TO ${gate.campusName.toUpperCase()}`);
+        this.pushHud(true);
+      }
+
+      if (gate.z > 14) {
+        this.scene.remove(gate.mesh);
+        gate.tex.dispose();
+        this.campusGates.splice(i, 1);
+      }
+    }
+
+    // Show hall & hostel signs only for buildings inside an area the player has entered
+    const nextGate = this.campusGates.find((g) => !g.triggered);
+    for (const chunk of this.chunks) {
+      if (this.currentZoneIndex === null) {
+        chunk.leftSign.visible = false;
+        chunk.rightSign.visible = false;
+        continue;
+      }
+
+      // Any building ahead of an uncrossed campus gate stays unnamed until player reaches that area
+      if (nextGate && chunk.z < nextGate.z - 2) {
+        chunk.leftSign.visible = false;
+        chunk.rightSign.visible = false;
+        continue;
+      }
+
+      if (chunk.appliedZoneIndex !== this.currentZoneIndex) {
+        const signSet = this.getZoneSignMaterials(this.currentZoneIndex);
+        chunk.leftSign.material = signSet.leftMat;
+        chunk.rightSign.material = signSet.rightMat;
+        chunk.appliedZoneIndex = this.currentZoneIndex;
+      }
+      chunk.leftSign.visible = true;
+      chunk.rightSign.visible = true;
+    }
+
+    // Spawn ahead
+    this.nextSpawnZ += moveZ;
+    while (this.nextSpawnZ > -105) {
+      this.spawnWave(this.nextSpawnZ);
+      const waveSpacing = Math.max(15.5, 19.5 - (this.speedLevel - 1) * 0.45);
+      this.nextSpawnZ -= waveSpacing + Math.random() * 4.5;
+    }
+
+    // Update & check Obstacles
+    const playerMinY = this.playerY;
+    const playerMaxY = this.playerY + (isSliding ? 0.92 : 1.75);
+
+    for (let i = this.obstacles.length - 1; i >= 0; i--) {
+      const obs = this.obstacles[i];
+      obs.z += moveZ;
+      obs.mesh.position.z = obs.z;
+
+      if (!obs.hit && this.invulnTimer <= 0) {
+        const halfDepth = obs.kind === 'trotro' ? 2.15 : obs.kind === 'pothole' ? 0.62 : 0.42;
+        if (Math.abs(obs.z) < halfDepth) {
+          const dx = Math.abs(this.playerX - LANE_X[obs.lane]);
+          if (dx < 0.92) {
+            let collided = false;
+            if (obs.kind === 'trotro') {
+              collided = playerMinY < 2.25;
+            } else if (obs.kind === 'wooden_barrier') {
+              collided = playerMinY < 0.98;
+            } else if (obs.kind === 'pothole') {
+              collided = playerMinY < 0.25;
+            } else if (obs.kind === 'low_barrier') {
+              // Overhead beam from y = 1.12 to 2.05 -> must slide under!
+              collided = playerMaxY > 1.12;
+            }
+
+            if (collided) {
+              obs.hit = true;
+              this.handleObstacleHit();
+            }
+          }
+        }
+      }
+
+      if (obs.z > 14) {
+        this.scene.remove(obs.mesh);
+        this.obstacles.splice(i, 1);
+      }
+    }
+
+    // Update & check Collectibles
+    for (let i = this.collectibles.length - 1; i >= 0; i--) {
+      const col = this.collectibles[i];
+      col.z += moveZ;
+      col.mesh.position.z = col.z;
+      col.mesh.position.y = col.y + Math.sin(timeSec * 4.2 + col.phaseOffset) * 0.12;
+      col.mesh.rotation.y += dt * (col.kind === 'coin' ? 3.6 : 2.1);
+
+      if (!col.collected && Math.abs(col.z) < 0.95) {
+        const dx = Math.abs(this.playerX - LANE_X[col.lane]);
+        const playerCenterY = this.playerY + (isSliding ? 0.45 : 0.9);
+        const dy = Math.abs(playerCenterY - col.y);
+        if (dx < 1.08 && dy < 1.05) {
+          col.collected = true;
+          this.handleCollectiblePickup(col);
+          this.scene.remove(col.mesh);
+          this.collectibles.splice(i, 1);
+          continue;
+        }
+      }
+
+      if (col.z > 12) {
+        this.scene.remove(col.mesh);
+        this.collectibles.splice(i, 1);
+      }
+    }
+
+    // Camera follow behind player with smooth damping, speed FOV, and hit shake
+    const targetFov = 62 + Math.min(11, (this.currentSpeed - BASE_SPEED) * 0.55);
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+      this.camera.updateProjectionMatrix();
+    }
+
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.shakeTimer > 0) {
+      this.shakeTimer -= dt;
+      const mag = this.shakeTimer * 0.75;
+      shakeX = (Math.random() - 0.5) * mag;
+      shakeY = (Math.random() - 0.5) * mag;
+    }
+
+    _camTarget.set(this.playerX * 0.72 + shakeX, 4.35 + this.playerY * 0.45 + shakeY, 7.6);
+    this.camera.position.lerp(_camTarget, 1 - Math.exp(-9 * dt));
+    _lookTarget.set(this.playerX * 0.55, 1.55 + this.playerY * 0.35, -10);
+    this.camera.lookAt(_lookTarget);
+
+    this.pushHud(false);
+  }
+
+  private handleObstacleHit(): void {
+    this.hearts = Math.max(0, this.hearts - 1);
+    this.shakeTimer = 0.38;
+    soundEngine.playHit();
+    this.spawnBurst(this.playerX, this.playerY + 0.9, 0, 'red', 14);
+
+    if (this.hearts <= 0) {
+      this.phase = 'gameover';
+      this.player.root.visible = true;
+      soundEngine.playGameOver();
+      if (this.score > this.bestScore) {
+        this.bestScore = this.score;
+        try {
+          localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      this.onRunFinishedCallback?.({
+        bestScore: this.bestScore,
+        bankedCoins: this.bankedCoins,
+      });
+      this.pushHud(true);
+    } else {
+      this.invulnTimer = 1.3;
+      this.lecturerCloseTimer = 4.0;
+      this.triggerToast('-1 HEART!', 'red');
+      this.triggerBanner('WATCH OUT! LECTURER IS CLOSING IN!');
+      this.pushHud(true);
+    }
+  }
+
+  private handleCollectiblePickup(col: ActiveCollectible): void {
+    if (col.kind === 'coin') {
+      this.coins += 1;
+      this.bankedCoins += 1;
+      this.score += 10;
+      saveSkinSaveState({
+        bankedCoins: this.bankedCoins,
+        unlockedSkins: this.unlockedSkins,
+        selectedSkin: this.selectedSkin,
+      });
+      soundEngine.playCoin();
+      this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'gold', 8);
+      this.triggerToast('+10', 'gold');
+    } else if (col.kind === 'past_questions') {
+      this.score += 50;
+      soundEngine.playPastQuestions();
+      this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'green', 14);
+      this.triggerToast('PAST QUESTIONS +50', 'green');
+    } else if (col.kind === 'pure_water') {
+      soundEngine.playPureWater();
+      this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'blue', 14);
+      if (this.hearts < 3) {
+        this.hearts += 1;
+        this.triggerToast('PURE WATER +1 LIFE', 'blue');
+      } else {
+        this.score += 25;
+        this.triggerToast('PURE WATER +25', 'blue');
+      }
+    }
+    this.pushHud(true);
+  }
+
+  private animateRunner(
+    rig: CharacterRig,
+    cycle: number,
+    heightY: number,
+    isSliding: boolean,
+    isLecturer: boolean,
+  ): void {
+    if (isSliding) {
+      rig.body.position.y = 0.42;
+      rig.body.rotation.x = 1.02; // lean back low
+      rig.body.rotation.y = 0;
+      rig.leftLeg.rotation.x = -1.15;
+      rig.rightLeg.rotation.x = -0.9;
+      if (rig.leftKnee) rig.leftKnee.rotation.x = 0.25;
+      if (rig.rightKnee) rig.rightKnee.rotation.x = 0.35;
+      rig.leftArm.rotation.x = 0.72;
+      rig.rightArm.rotation.x = 0.72;
+      rig.head.rotation.x = -0.52;
+      rig.head.rotation.y = 0;
+      return;
+    }
+
+    if (heightY > 0.15) {
+      // Airborne jump pose
+      rig.body.position.y = 0.9;
+      rig.body.rotation.x = 0.14;
+      rig.body.rotation.y = 0;
+      rig.leftLeg.rotation.x = -0.55;
+      rig.rightLeg.rotation.x = 0.52;
+      if (rig.leftKnee) rig.leftKnee.rotation.x = -0.85;
+      if (rig.rightKnee) rig.rightKnee.rotation.x = -0.35;
+      rig.leftArm.rotation.x = 0.92;
+      rig.rightArm.rotation.x = -0.7;
+      rig.head.rotation.x = -0.05;
+      rig.head.rotation.y = 0;
+      return;
+    }
+
+    // Crisp Pixar running stride: body bob, hip/shoulder twist, knee kick & opposite arm swing
+    const s = Math.sin(cycle);
+    const c = Math.cos(cycle);
+    const bounce = Math.abs(c) * 0.095;
+    rig.body.position.y = (isLecturer ? 1.0 : 0.88) + bounce;
+    rig.body.rotation.x = isLecturer ? 0.18 : 0.15;
+    rig.body.rotation.y = c * 0.08;
+    rig.head.rotation.x = -0.08;
+    rig.head.rotation.y = -c * 0.06;
+
+    rig.leftLeg.rotation.x = s * 0.94;
+    rig.rightLeg.rotation.x = -s * 0.94;
+
+    if (rig.leftKnee) {
+      rig.leftKnee.rotation.x = -Math.max(0, Math.sin(cycle + 0.8)) * 0.92;
+    }
+    if (rig.rightKnee) {
+      rig.rightKnee.rotation.x = -Math.max(0, Math.sin(cycle + Math.PI + 0.8)) * 0.92;
+    }
+
+    if (isLecturer) {
+      // Both arms swing naturally opposite to legs while carrying brown bag & books
+      rig.leftArm.rotation.x = -s * 0.72;
+      rig.rightArm.rotation.x = 0.25 + s * 0.78;
+    } else {
+      rig.leftArm.rotation.x = -s * 0.92;
+      rig.rightArm.rotation.x = s * 0.92;
+    }
+  }
+
+  private animateCampusProps(timeSec: number): void {
+    for (const chunk of this.chunks) {
+      for (const flag of chunk.flags) {
+        const pos = flag.cloth.geometry.attributes.position as THREE.BufferAttribute;
+        const base = flag.basePositions;
+        for (let i = 0; i < pos.count; i++) {
+          const x = base[i * 3];
+          const y = base[i * 3 + 1];
+          // Pin left side (x close to 0), wave increases toward right tip
+          const factor = Math.max(0, x / 2.6);
+          const wave = Math.sin(timeSec * 6.5 - x * 2.4 + y * 0.8) * 0.16 * factor;
+          pos.setZ(i, wave);
+        }
+        pos.needsUpdate = true;
+      }
+
+      for (const student of chunk.students) {
+        const phase = (student.userData.bouncePhase as number) || 0;
+        student.position.y = 0.14 + Math.abs(Math.sin(timeSec * 4.2 + phase)) * 0.08;
+        const arm = student.userData.cheerArm as THREE.Mesh | undefined;
+        if (arm) {
+          arm.rotation.z = -0.55 + Math.sin(timeSec * 7 + phase) * 0.28;
+        }
+      }
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.vy -= 14 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      const scale = Math.max(0.05, p.life / p.maxLife);
+      p.mesh.scale.setScalar(scale);
+    }
+  }
+
+  private pushHud(force: boolean): void {
+    const now = performance.now();
+    if (!force && now - this.lastHudPushTime < 85) return;
+    this.lastHudPushTime = now;
+
+    const toast = this.pendingToast;
+    this.pendingToast = null;
+
+    this.onHudUpdate({
+      phase: this.phase,
+      score: this.score,
+      coins: this.coins,
+      bankedCoins: this.bankedCoins,
+      selectedSkin: this.selectedSkin,
+      unlockedSkins: this.unlockedSkins,
+      hearts: this.hearts,
+      speedLevel: this.speedLevel,
+      elapsedSeconds: Math.floor(this.elapsedSeconds),
+      bestScore: Math.max(this.bestScore, this.score),
+      currentCampus: this.currentCampus,
+      eventBanner: this.eventBanner,
+      pickupToast: toast,
+    });
+  }
+
+  private onResize(): void {
+    if (this.disposed) return;
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('resize', this.handleResizeBound);
+    window.removeEventListener('keydown', this.handleKeyDownBound);
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('touchstart', this.handleTouchStartBound);
+    canvas.removeEventListener('touchmove', this.handleTouchMoveBound);
+    canvas.removeEventListener('touchend', this.handleTouchEndBound);
+    canvas.removeEventListener('pointerdown', this.handlePointerDownBound);
+    canvas.removeEventListener('pointermove', this.handlePointerMoveBound);
+    canvas.removeEventListener('pointerup', this.handlePointerUpBound);
+    canvas.removeEventListener('webglcontextlost', this.handleContextLostBound);
+
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material?.dispose();
+        }
+      }
+    });
+
+    for (const g of this.campusGates) {
+      g.tex.dispose();
+    }
+    this.campusGates = [];
+    for (const set of this.zoneSignMaterials.values()) {
+      set.leftTex.dispose();
+      set.leftMat.dispose();
+      set.rightTex.dispose();
+      set.rightMat.dispose();
+    }
+    this.zoneSignMaterials.clear();
+    for (const mat of this.defaultSignMaterials) {
+      mat.dispose();
+    }
+    this.defaultSignMaterials = [];
+    this.particleGeo.dispose();
+    this.goldPartMat.dispose();
+    this.greenPartMat.dispose();
+    this.bluePartMat.dispose();
+    this.redPartMat.dispose();
+    this.textures.dispose();
+    this.envRenderTarget.dispose();
+    this.renderer.dispose();
+    if (canvas.parentElement === this.container) {
+      this.container.removeChild(canvas);
+    }
+  }
+}

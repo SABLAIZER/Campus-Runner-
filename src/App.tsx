@@ -1,0 +1,719 @@
+import { useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import {
+  Check,
+  Coins,
+  Heart,
+  Home,
+  Lock,
+  LogOut,
+  Play,
+  RotateCcw,
+  Shirt,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LoginPage } from './components/LoginPage';
+import { auth } from './firebase';
+import { soundEngine } from './game/audio';
+import { CampusRunnerEngine, HudSnapshot } from './game/CampusRunnerEngine';
+import {
+  loadOrCreatePlayerProfile,
+  saveRunFinishedToCloud,
+  saveSkinStateToCloud,
+} from './game/playerSync';
+import { CHARACTER_SKINS, SkinId } from './game/skins';
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'start',
+  score: 0,
+  coins: 0,
+  bankedCoins: 0,
+  selectedSkin: 'default',
+  unlockedSkins: ['default'],
+  hearts: 3,
+  speedLevel: 1,
+  elapsedSeconds: 0,
+  bestScore: 0,
+  currentCampus: null,
+  eventBanner: null,
+  pickupToast: null,
+};
+
+function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <CampusRunnerApp />
+    </ErrorBoundary>
+  );
+}
+
+function CampusRunnerApp() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<CampusRunnerEngine | null>(null);
+  const userRef = useRef<User | null>(null);
+
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [muted, setMuted] = useState(false);
+  const [skinsOpen, setSkinsOpen] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  const [activeToast, setActiveToast] = useState<HudSnapshot['pickupToast']>(null);
+
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [profileReady, setProfileReady] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const engine = new CampusRunnerEngine(
+      container,
+      (snapshot) => {
+        setHud(snapshot);
+        if (snapshot.pickupToast) {
+          setActiveToast(snapshot.pickupToast);
+        }
+      },
+      () => setContextLost(true),
+    );
+    engine.setAuthLocked(true);
+    engine.setSyncCallbacks({
+      onRunFinished: ({ bestScore, bankedCoins }) => {
+        const uid = userRef.current?.uid;
+        if (!uid) return;
+        void saveRunFinishedToCloud(uid, bestScore, bankedCoins).catch(
+          (err) => {
+            console.error('Failed to sync finished run:', err);
+          },
+        );
+      },
+      onSkinChanged: ({ bankedCoins, unlockedSkins, selectedSkin }) => {
+        const uid = userRef.current?.uid;
+        if (!uid) return;
+        void saveSkinStateToCloud(uid, bankedCoins, unlockedSkins, selectedSkin).catch(
+          (err) => {
+            console.error('Failed to sync skin update:', err);
+          },
+        );
+      },
+    });
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (cancelled) return;
+      userRef.current = nextUser;
+      setUser(nextUser);
+      setAvatarFailed(false);
+      setProfileError(null);
+      setAuthReady(true);
+
+      if (!nextUser) {
+        setProfileReady(false);
+        setLoadingProfile(false);
+        setSkinsOpen(false);
+        engineRef.current?.setSkinPreviewOpen(false);
+        engineRef.current?.goHome();
+        engineRef.current?.setAuthLocked(true);
+        return;
+      }
+
+      setLoadingProfile(true);
+      setProfileReady(false);
+      engineRef.current?.setAuthLocked(true);
+
+      try {
+        const progress = await loadOrCreatePlayerProfile(nextUser);
+        if (cancelled) return;
+        engineRef.current?.hydrateProgress({
+          bestScore: progress.bestScore,
+          bankedCoins: progress.bankedCoins,
+          unlockedSkins: progress.unlockedSkins,
+          selectedSkin: progress.selectedSkin,
+        });
+        setProfileReady(true);
+        engineRef.current?.setAuthLocked(false);
+      } catch (err) {
+        if (cancelled) return;
+        console.error('Profile load failed:', err);
+        setProfileError('Could not load your saved progress. Please try signing in again.');
+        setProfileReady(false);
+        engineRef.current?.setAuthLocked(true);
+      } finally {
+        if (!cancelled) {
+          setLoadingProfile(false);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeToast) return;
+    const timer = window.setTimeout(() => setActiveToast(null), 750);
+    return () => window.clearTimeout(timer);
+  }, [activeToast]);
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    soundEngine.setMuted(next);
+  };
+
+  const openSkins = (open: boolean) => {
+    setSkinsOpen(open);
+    engineRef.current?.setSkinPreviewOpen(open);
+  };
+
+  const handlePlay = () => {
+    openSkins(false);
+    engineRef.current?.startGame();
+  };
+
+  const handleHome = () => {
+    openSkins(false);
+    engineRef.current?.goHome();
+  };
+
+  const handleOpenSkinsFromGameOver = () => {
+    engineRef.current?.goHome();
+    openSkins(true);
+  };
+
+  const handleSkinAction = (skinId: SkinId) => {
+    engineRef.current?.selectOrUnlockSkin(skinId);
+  };
+
+  const handleSignOut = async () => {
+    openSkins(false);
+    engineRef.current?.goHome();
+    engineRef.current?.setAuthLocked(true);
+    try {
+      await signOut(auth);
+    } catch (err) {
+      console.error('Sign out failed:', err);
+    }
+  };
+
+  const isAuthenticated = authReady && Boolean(user) && profileReady;
+  const displayName = user?.displayName?.trim() || 'Student Runner';
+  const initials = displayName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+
+  const toastColorClass =
+    activeToast?.color === 'gold'
+      ? 'text-amber-300'
+      : activeToast?.color === 'green'
+        ? 'text-emerald-300'
+        : activeToast?.color === 'blue'
+          ? 'text-sky-300'
+          : 'text-rose-400';
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-slate-950 select-none">
+      {/* Isolated WebGL Viewport Container */}
+      <div
+        ref={mountRef}
+        className="fixed inset-0 w-full h-full z-0"
+        aria-label="Campus Runner 3D Game Canvas"
+      />
+
+      {/* WebGL Context Lost Fallback */}
+      {contextLost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-6 text-center">
+          <div className="max-w-md rounded-2xl border border-white/15 bg-slate-900 p-8 shadow-2xl">
+            <h2 className="font-display text-2xl font-extrabold text-white">
+              3D Graphics Interrupted
+            </h2>
+            <p className="mt-2 text-sm text-slate-300">
+              WebGL context was lost. Reload the page to restore the 3D campus track.
+            </p>
+            <button
+              onClick={() => window.location.reload()}
+              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-amber-400 px-6 py-3 text-sm font-bold text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer"
+            >
+              Reload Game
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* AUTH LOADING & LOGIN GATE */}
+      {!authReady && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 p-6 text-center">
+          <div className="font-display text-lg font-bold tracking-wide text-slate-200">
+            Loading Campus Runner...
+          </div>
+        </div>
+      )}
+
+      {authReady && !isAuthenticated && (
+        <LoginPage
+          loadingProfile={loadingProfile}
+          externalError={profileError}
+        />
+      )}
+
+      {/* TOP HUD (Visible during Playing & Game Over) */}
+      {isAuthenticated && hud.phase !== 'start' && (
+        <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between px-4 py-4 sm:px-6 sm:py-5">
+          {/* Top Left: Score */}
+          <div className="pointer-events-auto rounded-xl border border-white/15 bg-slate-950/80 px-4 py-2.5 shadow-lg">
+            <div className="text-[11px] font-semibold tracking-wider text-amber-300">
+              SCORE
+            </div>
+            <div className="font-score text-2xl sm:text-3xl font-bold leading-none text-white mt-0.5">
+              {hud.score.toLocaleString()}
+            </div>
+            <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-300 font-score">
+              <span>LVL {hud.speedLevel}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatTime(hud.elapsedSeconds)}</span>
+            </div>
+            {hud.phase === 'playing' && hud.currentCampus && (
+              <div className="mt-1.5 text-xs font-bold tracking-wide text-emerald-300">
+                {hud.currentCampus}
+              </div>
+            )}
+          </div>
+
+          {/* Top Right: Coins, 3 Hearts, Audio Toggle */}
+          <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-3 sm:gap-4 rounded-xl border border-white/15 bg-slate-950/80 px-3.5 py-2.5 shadow-lg">
+              {/* Coins */}
+              <div className="flex items-center gap-1.5">
+                <Coins className="h-5 w-5 text-amber-400 shrink-0" aria-hidden="true" />
+                <span className="font-score text-lg sm:text-xl font-bold text-amber-300">
+                  {hud.coins}
+                </span>
+              </div>
+
+              <div className="h-5 w-px bg-white/15" aria-hidden="true" />
+
+              {/* 3 Hearts */}
+              <div className="flex items-center gap-1" aria-label={`${hud.hearts} of 3 lives remaining`}>
+                {[0, 1, 2].map((idx) => {
+                  const active = idx < hud.hearts;
+                  return (
+                    <Heart
+                      key={idx}
+                      className={`h-5 w-5 sm:h-6 sm:w-6 transition-transform duration-150 ${
+                        active
+                          ? 'fill-rose-500 text-rose-400 scale-100'
+                          : 'fill-slate-800 text-slate-600 scale-90'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-white hover:bg-slate-900 transition-colors cursor-pointer"
+            >
+              {muted ? <VolumeX className="h-5 w-5 text-slate-400" /> : <Volume2 className="h-5 w-5 text-emerald-400" />}
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Event Banner (Speed Up / Lecturer Alert) */}
+      {hud.phase === 'playing' && hud.eventBanner && (
+        <div className="pointer-events-none fixed top-24 left-1/2 z-20 -translate-x-1/2">
+          <div className="rounded-xl border border-amber-400/40 bg-slate-950/90 px-5 py-2 text-center shadow-xl">
+            <span className="font-display text-sm sm:text-base font-extrabold tracking-wide text-amber-300 whitespace-nowrap">
+              {hud.eventBanner}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Pickup Toast */}
+      {hud.phase === 'playing' && activeToast && (
+        <div
+          key={activeToast.id}
+          className={`pointer-events-none fixed top-1/3 left-1/2 z-20 animate-float-pop font-display text-xl sm:text-2xl font-extrabold drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] whitespace-nowrap ${toastColorClass}`}
+        >
+          {activeToast.text}
+        </div>
+      )}
+
+      {/* Subtle Bottom Controls Hint during Play */}
+      {hud.phase === 'playing' && (
+        <div className="pointer-events-none fixed bottom-4 left-1/2 z-10 -translate-x-1/2">
+          <div className="rounded-lg bg-slate-950/70 px-3.5 py-1.5 text-[11px] sm:text-xs font-medium text-slate-200 whitespace-nowrap">
+            Swipe or Arrow Keys to Steer · Space / Up to Jump · Down to Slide
+          </div>
+        </div>
+      )}
+
+      {/* START SCREEN & LIVE SKIN WARDROBE */}
+      {isAuthenticated && hud.phase === 'start' && (
+        <main
+          className={`fixed inset-0 z-30 flex flex-col items-center justify-between p-5 sm:p-8 ${
+            skinsOpen
+              ? 'bg-gradient-to-b from-slate-950/60 via-transparent to-slate-950/90 pointer-events-none'
+              : 'bg-gradient-to-b from-slate-950/70 via-slate-950/25 to-slate-950/85'
+          }`}
+        >
+          {/* Top Utility Bar */}
+          <div className="pointer-events-auto flex w-full max-w-4xl items-center justify-between gap-3">
+            {/* Left: Banked Coins + Player Identity */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3.5 py-2 shadow-lg shrink-0">
+                <Coins className="h-5 w-5 text-amber-400 shrink-0" aria-hidden="true" />
+                <span className="font-score text-base sm:text-lg font-bold text-amber-300">
+                  {hud.bankedCoins.toLocaleString()}
+                </span>
+                <span className="text-xs font-medium text-slate-400 whitespace-nowrap">
+                  Coins
+                </span>
+              </div>
+
+              <div className="hidden sm:flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-1.5 shadow-lg min-w-0">
+                {user?.photoURL && !avatarFailed ? (
+                  <img
+                    src={user.photoURL}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                    className="h-7 w-7 rounded-lg object-cover shrink-0"
+                  />
+                ) : (
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-[11px] font-bold text-white shrink-0">
+                    {initials || 'SR'}
+                  </div>
+                )}
+                <span className="max-w-[140px] truncate text-xs font-semibold text-slate-100">
+                  {displayName}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openSkins(!skinsOpen)}
+                className={`inline-flex h-11 items-center gap-2 rounded-xl border px-3.5 sm:px-4 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  skinsOpen
+                    ? 'border-emerald-400/60 bg-emerald-500 text-slate-950'
+                    : 'border-white/15 bg-slate-950/85 text-white hover:bg-slate-900'
+                }`}
+              >
+                <Shirt className="h-4 w-4" aria-hidden="true" />
+                <span>{skinsOpen ? 'Close' : 'Skins'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSignOut}
+                aria-label="Sign out"
+                title="Sign out"
+                className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+              >
+                {muted ? <VolumeX className="h-5 w-5 text-slate-400" /> : <Volume2 className="h-5 w-5 text-emerald-400" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Center Title Logo & Action (hidden while previewing 3D skins) */}
+          {!skinsOpen ? (
+            <div className="flex flex-col items-center text-center max-w-xl my-auto">
+              {/* Ghana Tricolour Accent Bar */}
+              <div className="mb-4 flex h-1.5 w-28 overflow-hidden rounded-sm">
+                <span className="flex-1 bg-red-600" />
+                <span className="flex-1 bg-amber-400" />
+                <span className="flex-1 bg-emerald-600" />
+              </div>
+
+              <h1 className="font-display text-5xl sm:text-7xl font-extrabold tracking-tight text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)] leading-[0.95]">
+                CAMPUS
+                <span className="block text-emerald-400">RUNNER</span>
+              </h1>
+
+              <p className="mt-4 max-w-md text-sm sm:text-base font-medium text-slate-100 drop-shadow">
+                Sprint down the campus avenue. Dodge Trotros, leap potholes, slide under barriers, and outrun the angry lecturer.
+              </p>
+
+              {hud.bestScore > 0 && (
+                <div className="mt-3 font-score text-sm font-semibold text-amber-300">
+                  BEST SCORE · {hud.bestScore.toLocaleString()}
+                </div>
+              )}
+
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={handlePlay}
+                  className="inline-flex items-center justify-center gap-3 rounded-2xl bg-emerald-500 px-10 py-4 font-display text-xl font-extrabold tracking-wide text-slate-950 shadow-[0_12px_32px_rgba(16,185,129,0.45)] hover:bg-emerald-400 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="h-6 w-6 fill-slate-950" aria-hidden="true" />
+                  PLAY
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openSkins(true)}
+                  className="inline-flex items-center justify-center gap-2.5 rounded-2xl border border-white/20 bg-slate-950/85 px-6 py-4 font-display text-lg font-bold text-white hover:bg-slate-900 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <Shirt className="h-5 w-5 text-amber-300" aria-hidden="true" />
+                  SKINS
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="my-auto" />
+          )}
+
+          {/* Bottom Area: Guide OR Interactive Skins Locker */}
+          {!skinsOpen ? (
+            <div className="w-full max-w-2xl rounded-2xl border border-white/15 bg-slate-950/85 px-5 py-3.5 text-xs sm:text-sm text-slate-200">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                <div>
+                  <div className="font-bold text-amber-300">Gold Coins</div>
+                  <div className="text-slate-300">+10 pts · Unlock Skins</div>
+                </div>
+                <div>
+                  <div className="font-bold text-emerald-300">Past Questions</div>
+                  <div className="text-slate-300">+50 pts</div>
+                </div>
+                <div>
+                  <div className="font-bold text-sky-300">Pure Water</div>
+                  <div className="text-slate-300">+1 Life Heart</div>
+                </div>
+                <div>
+                  <div className="font-bold text-white">Every 30s</div>
+                  <div className="text-slate-300">Speed Increases</div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <section
+              aria-label="Character Skins Locker"
+              className="pointer-events-auto w-full max-w-4xl rounded-2xl border border-white/15 bg-slate-950/95 p-4 sm:p-5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-4 pb-3 border-b border-white/10">
+                <div>
+                  <h2 className="font-display text-lg sm:text-xl font-extrabold text-white">
+                    Student Outfits
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Unlock and equip skins using your collected coins
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePlay}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Play className="h-4 w-4 fill-slate-950" aria-hidden="true" />
+                    Play Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openSkins(false)}
+                    aria-label="Close skins locker"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 max-h-[38vh] overflow-y-auto pr-0.5">
+                {CHARACTER_SKINS.map((skin) => {
+                  const isUnlocked = hud.unlockedSkins.includes(skin.id);
+                  const isEquipped = hud.selectedSkin === skin.id;
+                  const canAfford = hud.bankedCoins >= skin.cost;
+
+                  return (
+                    <div
+                      key={skin.id}
+                      className={`flex flex-col justify-between rounded-xl border p-3 transition-colors ${
+                        isEquipped
+                          ? 'border-emerald-400 bg-emerald-950/40'
+                          : 'border-white/10 bg-slate-900/90'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex h-7 w-7 shrink-0 overflow-hidden rounded-lg border border-white/20">
+                            <span
+                              className="flex-1"
+                              style={{ backgroundColor: skin.swatchPrimary }}
+                            />
+                            <span
+                              className="flex-1"
+                              style={{ backgroundColor: skin.swatchSecondary }}
+                            />
+                          </div>
+                          {isEquipped ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              Equipped
+                            </span>
+                          ) : !isUnlocked ? (
+                            <span className="inline-flex items-center gap-1 font-score text-xs font-bold text-amber-300">
+                              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                              {skin.cost}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-slate-400">
+                              Unlocked
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-2 font-display text-sm font-bold text-white leading-tight">
+                          {skin.name}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
+                          {skin.subtitle}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!isUnlocked && !canAfford}
+                        onClick={() => handleSkinAction(skin.id)}
+                        className={`mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                          isEquipped
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
+                            : isUnlocked
+                              ? 'bg-slate-800 text-white hover:bg-slate-700 cursor-pointer'
+                              : canAfford
+                                ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
+                                : 'bg-slate-800/60 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {isEquipped ? (
+                          'Selected'
+                        ) : isUnlocked ? (
+                          'Select'
+                        ) : (
+                          <>
+                            <Lock className="h-3 w-3" aria-hidden="true" />
+                            Unlock · {skin.cost}
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </main>
+      )}
+
+      {/* GAME OVER SCREEN */}
+      {isAuthenticated && hud.phase === 'gameover' && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/80 p-5">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/35 bg-slate-950/95 p-7 sm:p-8 text-center shadow-2xl">
+            <div className="text-xs font-bold tracking-widest text-rose-400">
+              BUSTED ON CAMPUS
+            </div>
+            <h2 className="mt-1.5 font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+              LECTURER CATCH YOU!
+            </h2>
+
+            <div className="mt-6 grid grid-cols-2 gap-4 border-y border-white/10 py-5">
+              <div>
+                <div className="text-xs font-medium text-slate-400">Final Score</div>
+                <div className="mt-1 font-score text-2xl font-bold text-white">
+                  {hud.score.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs font-medium text-slate-400">Run Coins</div>
+                <div className="mt-1 font-score text-2xl font-bold text-amber-300">
+                  +{hud.coins}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs font-medium text-slate-400">Time Survived</div>
+                <div className="mt-1 font-score text-lg font-semibold text-slate-200">
+                  {formatTime(hud.elapsedSeconds)}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs font-medium text-slate-400">Total Coin Bank</div>
+                <div className="mt-1 font-score text-lg font-semibold text-amber-300">
+                  {hud.bankedCoins.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleHome}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-4 py-3.5 font-display text-sm font-bold text-white hover:bg-slate-800 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Home className="h-4 w-4" aria-hidden="true" />
+                HOME
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenSkinsFromGameOver}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-slate-900 px-4 py-3.5 font-display text-sm font-bold text-amber-300 hover:bg-slate-800 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Shirt className="h-4 w-4" aria-hidden="true" />
+                SKINS
+              </button>
+              <button
+                type="button"
+                onClick={handlePlay}
+                className="flex-[1.3] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-3.5 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                RETRY
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,81 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Stores a signed-in player's non-PII campus runner display details, high score, banked coins, and unlocked character skins.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown in the player header.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL from the user's sign-in provider.",
+          "maxLength": 300,
+          "pattern": "^(|https://.*)$"
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Player's all-time highest run score."
+        },
+        "bankedCoins": {
+          "type": "integer",
+          "description": "Total unspent coins available to unlock student skins."
+        },
+        "unlockedSkins": {
+          "type": "array",
+          "description": "Bounded list of unlocked character skin IDs (1 to 5 items, always includes default)."
+        },
+        "selectedSkin": {
+          "type": "string",
+          "description": "Currently equipped character skin ID.",
+          "enum": ["default", "lab_coat", "sports_kit", "engineering", "kente_grad"]
+        },
+        "runsPlayed": {
+          "type": "integer",
+          "description": "Total completed runs recorded for the player."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "bestScore",
+        "bankedCoins",
+        "unlockedSkins",
+        "selectedSkin",
+        "runsPlayed",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Owner-only player progress and skin inventory documents keyed by Firebase Auth UID."
+    }
+  }
+}
