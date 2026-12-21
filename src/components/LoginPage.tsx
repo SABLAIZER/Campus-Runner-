@@ -150,12 +150,6 @@ export function LoginPage({ loadingProfile, externalError }: LoginPageProps) {
     soundEngine.playLampClick(next >= 0, next >= 0 ? next : 0);
   };
 
-  const selectTheme = (idx: number) => {
-    setLampIndex(idx);
-    setSwingKey((k) => k + 1);
-    soundEngine.playLampClick(idx >= 0, idx >= 0 ? idx : 0);
-  };
-
   const handleCordPointerDown = (e: React.PointerEvent<SVGElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -578,8 +572,8 @@ export function LoginPage({ loadingProfile, externalError }: LoginPageProps) {
             </svg>
           </div>
 
-          {/* Caption & Interactive Color Pips */}
-          <div className="mt-1 flex flex-col items-center gap-2.5 text-center">
+          {/* Caption */}
+          <div className="mt-1 flex flex-col items-center text-center">
             <button
               type="button"
               onClick={cycleLamp}
@@ -590,25 +584,6 @@ export function LoginPage({ loadingProfile, externalError }: LoginPageProps) {
                 ? `${theme.label} · Pull again to switch`
                 : 'Pull the cord'}
             </button>
-
-            <div className="flex items-center gap-2" role="group" aria-label="Lamp light colors">
-              {LAMP_THEMES.map((t, idx) => {
-                const selected = lampIndex === idx;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => selectTheme(selected ? -1 : idx)}
-                    aria-label={selected ? `Turn off ${t.label} light` : `Switch lamp to ${t.label}`}
-                    title={t.label}
-                    className={`h-5 w-5 rounded-full transition-transform cursor-pointer ${
-                      selected ? 'scale-125 ring-2 ring-white/80 ring-offset-2 ring-offset-[#090c10]' : 'opacity-65 hover:opacity-100 hover:scale-110'
-                    }`}
-                    style={{ backgroundColor: t.accent }}
-                  />
-                );
-              })}
-            </div>
           </div>
         </div>
 
