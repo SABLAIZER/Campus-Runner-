@@ -42,6 +42,7 @@ export type CollectibleKind = 'coin' | 'past_questions' | 'pure_water';
 
 export interface HudSnapshot {
   phase: GamePhase;
+  paused: boolean;
   score: number;
   coins: number;
   bankedCoins: number;
@@ -232,6 +233,7 @@ export class CampusRunnerEngine {
 
   // Game State
   private phase: GamePhase = 'start';
+  private paused = false;
   private score = 0;
   private distanceScoreAcc = 0;
   private coins = 0;
@@ -874,12 +876,31 @@ export class CampusRunnerEngine {
     soundEngine.unlock();
     this.skinPreviewOpen = false;
     this.resetRunState();
+    this.paused = false;
     this.phase = 'playing';
+    soundEngine.startMusic();
     this.triggerBanner('RUN! DODGE THE LECTURER!');
     this.pushHud(true);
   }
 
+  public setPaused(paused: boolean): void {
+    if (this.phase !== 'playing') {
+      this.paused = false;
+      return;
+    }
+    this.paused = paused;
+    soundEngine.setMusicPaused(paused);
+    this.pushHud(true);
+  }
+
+  public togglePause(): void {
+    if (this.phase !== 'playing') return;
+    this.setPaused(!this.paused);
+  }
+
   public goHome(): void {
+    this.paused = false;
+    soundEngine.stopMusic();
     this.resetRunState();
     this.phase = 'start';
     this.pushHud(true);
@@ -943,7 +964,7 @@ export class CampusRunnerEngine {
   // ---------- CONTROLS ----------
 
   public moveLane(delta: -1 | 1): void {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.paused) return;
     const next = Math.max(0, Math.min(2, this.targetLane + delta));
     if (next !== this.targetLane) {
       this.targetLane = next;
@@ -952,7 +973,7 @@ export class CampusRunnerEngine {
   }
 
   public jump(): void {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.paused) return;
     if (this.isGrounded) {
       this.playerVy = JUMP_VELOCITY;
       this.isGrounded = false;
@@ -962,7 +983,7 @@ export class CampusRunnerEngine {
   }
 
   public slide(): void {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.paused) return;
     if (!this.isGrounded) {
       // Fast-fall straight into slide!
       this.playerVy = Math.min(this.playerVy, -26);
@@ -975,6 +996,11 @@ export class CampusRunnerEngine {
 
   private onKeyDown(e: KeyboardEvent): void {
     if (this.authLocked) return;
+    if (this.phase === 'playing' && (e.code === 'Escape' || e.code === 'KeyP')) {
+      e.preventDefault();
+      this.togglePause();
+      return;
+    }
     if (this.phase !== 'playing') {
       if ((e.code === 'Space' || e.code === 'Enter') && this.phase === 'start') {
         e.preventDefault();
@@ -982,6 +1008,7 @@ export class CampusRunnerEngine {
       }
       return;
     }
+    if (this.paused) return;
 
     switch (e.code) {
       case 'ArrowLeft':
@@ -1324,6 +1351,9 @@ export class CampusRunnerEngine {
     }
 
     // ---- PLAYING STATE ----
+    if (this.paused) {
+      return;
+    }
     this.elapsedSeconds += dt;
 
     // Speed increases & enter new campus every 30 seconds!
@@ -1585,8 +1615,10 @@ export class CampusRunnerEngine {
     this.spawnBurst(this.playerX, this.playerY + 0.9, 0, 'red', 14);
 
     if (this.hearts <= 0) {
+      this.paused = false;
       this.phase = 'gameover';
       this.player.root.visible = true;
+      soundEngine.stopMusic();
       soundEngine.playGameOver();
       if (this.score > this.bestScore) {
         this.bestScore = this.score;
@@ -1786,6 +1818,7 @@ export class CampusRunnerEngine {
 
     this.onHudUpdate({
       phase: this.phase,
+      paused: this.paused,
       score: this.score,
       coins: this.coins,
       bankedCoins: this.bankedCoins,
@@ -1813,6 +1846,7 @@ export class CampusRunnerEngine {
 
   public dispose(): void {
     this.disposed = true;
+    soundEngine.stopMusic();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 

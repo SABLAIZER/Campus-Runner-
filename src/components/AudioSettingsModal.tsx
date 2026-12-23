@@ -1,0 +1,207 @@
+import { Home, Music, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
+import { AudioSettings } from '../game/audio';
+
+interface AudioSettingsModalProps {
+  mode: 'pause' | 'settings';
+  audio: AudioSettings;
+  onSfxChange: (volume: number) => void;
+  onSfxRelease: () => void;
+  onMusicChange: (volume: number) => void;
+  onToggleMute: () => void;
+  onClose: () => void;
+  onRestart?: () => void;
+  onHome?: () => void;
+}
+
+export function AudioSettingsModal({
+  mode,
+  audio,
+  onSfxChange,
+  onSfxRelease,
+  onMusicChange,
+  onToggleMute,
+  onClose,
+  onRestart,
+  onHome,
+}: AudioSettingsModalProps) {
+  const sfxPercent = Math.round(audio.sfxVolume * 100);
+  const musicPercent = Math.round(audio.musicVolume * 100);
+  const effectiveSfx = audio.muted ? 0 : sfxPercent;
+  const effectiveMusic = audio.muted ? 0 : musicPercent;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/82 p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="audio-modal-title"
+    >
+      <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-[#0f141b] p-6 sm:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
+          <div>
+            <div className="text-[11px] font-semibold tracking-[0.2em] text-emerald-400">
+              {mode === 'pause' ? 'RUN PAUSED' : 'PREFERENCES'}
+            </div>
+            <h2
+              id="audio-modal-title"
+              className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white"
+            >
+              {mode === 'pause' ? 'Paused' : 'Audio Settings'}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={mode === 'pause' ? 'Resume game' : 'Close settings'}
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-slate-900 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Audio Volume Sliders */}
+        <div className="mt-5 space-y-5">
+          {/* Sound Effects Slider */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <label
+                htmlFor="sfx-volume-slider"
+                className="inline-flex items-center gap-2 text-sm font-semibold text-slate-100"
+              >
+                <Volume2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span>Sound Effects</span>
+              </label>
+              <span className="font-score text-xs font-bold text-slate-300">
+                {effectiveSfx}%
+              </span>
+            </div>
+            <input
+              id="sfx-volume-slider"
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={sfxPercent}
+              onChange={(e) => onSfxChange(Number(e.target.value) / 100)}
+              onPointerUp={onSfxRelease}
+              onKeyUp={onSfxRelease}
+              className="audio-slider w-full cursor-pointer"
+              style={{
+                background: `linear-gradient(90deg, ${
+                  audio.muted ? '#475569' : '#34d399'
+                } 0%, ${audio.muted ? '#475569' : '#34d399'} ${sfxPercent}%, #1e293b ${sfxPercent}%, #1e293b 100%)`,
+              }}
+              aria-label="Sound effects volume"
+            />
+          </div>
+
+          {/* Music Slider */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <label
+                htmlFor="music-volume-slider"
+                className="inline-flex items-center gap-2 text-sm font-semibold text-slate-100"
+              >
+                <Music className="h-4 w-4 text-amber-400 shrink-0" aria-hidden="true" />
+                <span>Music</span>
+              </label>
+              <span className="font-score text-xs font-bold text-slate-300">
+                {effectiveMusic}%
+              </span>
+            </div>
+            <input
+              id="music-volume-slider"
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={musicPercent}
+              onChange={(e) => onMusicChange(Number(e.target.value) / 100)}
+              className="audio-slider audio-slider-amber w-full cursor-pointer"
+              style={{
+                background: `linear-gradient(90deg, ${
+                  audio.muted ? '#475569' : '#f59e0b'
+                } 0%, ${audio.muted ? '#475569' : '#f59e0b'} ${musicPercent}%, #1e293b ${musicPercent}%, #1e293b 100%)`,
+              }}
+              aria-label="Music volume"
+            />
+          </div>
+
+          {/* Mute All Row */}
+          <div className="flex items-center justify-between border-t border-white/10 pt-4">
+            <span className="text-xs font-medium text-slate-400">
+              Master audio output
+            </span>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className={`inline-flex h-10 items-center gap-2 rounded-xl border px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                audio.muted
+                  ? 'border-rose-500/40 bg-rose-950/60 text-rose-200 hover:bg-rose-950'
+                  : 'border-white/15 bg-slate-900 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              {audio.muted ? (
+                <>
+                  <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                  Muted
+                </>
+              ) : (
+                <>
+                  <Volume2 className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                  Sound On
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Actions */}
+        {mode === 'pause' ? (
+          <div className="mt-6 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Play className="h-4 w-4 fill-slate-950" aria-hidden="true" />
+              Resume
+            </button>
+            <div className="grid grid-cols-2 gap-2.5">
+              {onRestart && (
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Restart
+                </button>
+              )}
+              {onHome && (
+                <button
+                  type="button"
+                  onClick={onHome}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Home className="h-3.5 w-3.5" aria-hidden="true" />
+                  Home
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onClose}
+            className="mt-6 w-full inline-flex items-center justify-center rounded-xl bg-emerald-500 px-5 py-3 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
+          >
+            Done
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

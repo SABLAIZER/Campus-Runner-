@@ -7,17 +7,20 @@ import {
   Home,
   Lock,
   LogOut,
+  Pause,
   Play,
   RotateCcw,
+  Settings,
   Shirt,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginPage } from './components/LoginPage';
 import { auth } from './firebase';
-import { soundEngine } from './game/audio';
+import { AudioSettings, soundEngine } from './game/audio';
 import { CampusRunnerEngine, HudSnapshot } from './game/CampusRunnerEngine';
 import {
   loadOrCreatePlayerProfile,
@@ -28,6 +31,7 @@ import { CHARACTER_SKINS, SkinId } from './game/skins';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'start',
+  paused: false,
   score: 0,
   coins: 0,
   bankedCoins: 0,
@@ -62,7 +66,8 @@ function CampusRunnerApp() {
   const userRef = useRef<User | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
-  const [muted, setMuted] = useState(false);
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => soundEngine.getSettings());
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [skinsOpen, setSkinsOpen] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [activeToast, setActiveToast] = useState<HudSnapshot['pickupToast']>(null);
@@ -178,9 +183,36 @@ function CampusRunnerApp() {
   }, [activeToast]);
 
   const toggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    soundEngine.setMuted(next);
+    const nextMuted = !audioSettings.muted;
+    soundEngine.setMuted(nextMuted);
+    setAudioSettings(soundEngine.getSettings());
+  };
+
+  const handleSfxVolumeChange = (volume: number) => {
+    soundEngine.setSfxVolume(volume);
+    setAudioSettings(soundEngine.getSettings());
+  };
+
+  const handleSfxVolumeRelease = () => {
+    soundEngine.unlock();
+    soundEngine.playSfxPreview();
+  };
+
+  const handleMusicVolumeChange = (volume: number) => {
+    soundEngine.unlock();
+    soundEngine.setMusicVolume(volume);
+    setAudioSettings(soundEngine.getSettings());
+  };
+
+  const handleTogglePause = () => {
+    engineRef.current?.togglePause();
+  };
+
+  const handleCloseAudioModal = () => {
+    if (hud.phase === 'playing' && hud.paused) {
+      engineRef.current?.setPaused(false);
+    }
+    setSettingsOpen(false);
   };
 
   const openSkins = (open: boolean) => {
@@ -189,11 +221,13 @@ function CampusRunnerApp() {
   };
 
   const handlePlay = () => {
+    setSettingsOpen(false);
     openSkins(false);
     engineRef.current?.startGame();
   };
 
   const handleHome = () => {
+    setSettingsOpen(false);
     openSkins(false);
     engineRef.current?.goHome();
   };
@@ -208,6 +242,7 @@ function CampusRunnerApp() {
   };
 
   const handleSignOut = async () => {
+    setSettingsOpen(false);
     openSkins(false);
     engineRef.current?.goHome();
     engineRef.current?.setAuthLocked(true);
@@ -337,11 +372,27 @@ function CampusRunnerApp() {
             <button
               type="button"
               onClick={toggleMute}
-              aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-white hover:bg-slate-900 transition-colors cursor-pointer"
+              aria-label={audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
             >
-              {muted ? <VolumeX className="h-5 w-5 text-slate-400" /> : <Volume2 className="h-5 w-5 text-emerald-400" />}
+              {audioSettings.muted ? (
+                <VolumeX className="h-5 w-5 text-slate-400" />
+              ) : (
+                <Volume2 className="h-5 w-5 text-emerald-400" />
+              )}
             </button>
+
+            {hud.phase === 'playing' && (
+              <button
+                type="button"
+                onClick={handleTogglePause}
+                aria-label="Pause and audio settings"
+                title="Pause / Settings (Esc)"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+              >
+                <Pause className="h-5 w-5 text-amber-300" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </header>
       )}
@@ -446,11 +497,25 @@ function CampusRunnerApp() {
 
               <button
                 type="button"
-                onClick={toggleMute}
-                aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Open audio settings"
+                title="Audio settings"
                 className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
               >
-                {muted ? <VolumeX className="h-5 w-5 text-slate-400" /> : <Volume2 className="h-5 w-5 text-emerald-400" />}
+                <Settings className="h-5 w-5 text-slate-200" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+              >
+                {audioSettings.muted ? (
+                  <VolumeX className="h-5 w-5 text-slate-400" />
+                ) : (
+                  <Volume2 className="h-5 w-5 text-emerald-400" />
+                )}
               </button>
             </div>
           </div>
@@ -713,6 +778,20 @@ function CampusRunnerApp() {
             </div>
           </div>
         </div>
+      )}
+      {/* PAUSE & AUDIO SETTINGS MODAL */}
+      {isAuthenticated && (settingsOpen || (hud.phase === 'playing' && hud.paused)) && (
+        <AudioSettingsModal
+          mode={hud.phase === 'playing' && hud.paused ? 'pause' : 'settings'}
+          audio={audioSettings}
+          onSfxChange={handleSfxVolumeChange}
+          onSfxRelease={handleSfxVolumeRelease}
+          onMusicChange={handleMusicVolumeChange}
+          onToggleMute={toggleMute}
+          onClose={handleCloseAudioModal}
+          onRestart={hud.phase === 'playing' && hud.paused ? handlePlay : undefined}
+          onHome={hud.phase === 'playing' && hud.paused ? handleHome : undefined}
+        />
       )}
     </div>
   );

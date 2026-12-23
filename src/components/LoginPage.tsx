@@ -211,14 +211,30 @@ export function LoginPage({ loadingProfile, externalError }: LoginPageProps) {
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: unknown }).code)
           : '';
+      console.error('Google sign-in failed:', err);
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setError('Sign-in was cancelled. Tap the button below to try again.');
       } else if (code === 'auth/popup-blocked') {
         setError('Pop-up was blocked by your browser. Please allow pop-ups and try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setError(
+          `Domain "${host}" is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setError('Google Sign-In is disabled in Firebase Authentication settings.');
+      } else if (code === 'auth/invalid-api-key' || code === 'auth/requests-from-referer-blocked') {
+        setError('Firebase API key rejected this site. Check HTTP referrer restrictions in Google Cloud Console.');
+      } else if (code === 'auth/web-storage-unsupported') {
+        setError('Browser storage is blocked or disabled. Enable cookies/site data and try again.');
       } else if (code === 'auth/network-request-failed') {
         setError('Network error. Check your connection and try again.');
       } else {
-        setError('Could not sign you in right now. Please try again.');
+        setError(
+          code
+            ? `Could not sign you in (${code}). Please try again.`
+            : 'Could not sign you in right now. Please try again.',
+        );
       }
     } finally {
       setSigningIn(false);
