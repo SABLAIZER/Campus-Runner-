@@ -1026,6 +1026,9 @@ export class CampusRunnerEngine {
     soundEngine.unlock();
     this.skinPreviewOpen = false;
     this.resetRunState();
+    this.lecturerCloseTimer = 3.5;
+    this.lecturer.root.visible = true;
+    this.lecturer.root.position.set(0, 0, 3.0);
     this.paused = false;
     this.phase = 'playing';
     soundEngine.startMusic();
@@ -1124,6 +1127,7 @@ export class CampusRunnerEngine {
     this.player.root.visible = true;
     this.player.root.position.set(0, 0, 0);
     this.player.root.rotation.set(0, 0, 0);
+    this.lecturer.root.visible = true;
     this.lecturer.root.position.set(0, 0, 3.8);
   }
 
@@ -1774,9 +1778,21 @@ export class CampusRunnerEngine {
     this.animateRunner(this.player, this.runCycle, this.playerY, isSliding, false);
 
     if (this.lecturerCloseTimer > 0) this.lecturerCloseTimer -= dt;
-    const lecturerTargetZ = isSpeedBoost ? 7.8 : this.lecturerCloseTimer > 0 ? 1.75 : 3.85;
-    this.lecturer.root.position.z = THREE.MathUtils.damp(this.lecturer.root.position.z, lecturerTargetZ, 4.5, dt);
-    this.lecturer.root.position.x = THREE.MathUtils.damp(this.lecturer.root.position.x, this.playerX * 0.85, 6, dt);
+    const lecturerTargetZ = isSpeedBoost ? 11.5 : this.lecturerCloseTimer > 0 ? 1.95 : 11.5;
+    const lecturerDamp = lecturerTargetZ < this.lecturer.root.position.z ? 6.2 : 1.75;
+    this.lecturer.root.position.z = THREE.MathUtils.damp(
+      this.lecturer.root.position.z,
+      lecturerTargetZ,
+      lecturerDamp,
+      dt,
+    );
+    this.lecturer.root.position.x = THREE.MathUtils.damp(
+      this.lecturer.root.position.x,
+      this.playerX * 0.85,
+      6,
+      dt,
+    );
+    this.lecturer.root.visible = this.lecturer.root.position.z <= 8.9;
     this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
 
     // Move Campus Chunks toward camera (+Z) and recycle
@@ -2005,6 +2021,10 @@ export class CampusRunnerEngine {
       this.paused = false;
       this.phase = 'gameover';
       this.player.root.visible = true;
+      this.lecturer.root.visible = true;
+      if (this.lecturer.root.position.z > 5.0) {
+        this.lecturer.root.position.set(this.playerX * 0.85, 0, 4.6);
+      }
       soundEngine.stopMusic();
       soundEngine.playGameOver();
       if (this.score > this.bestScore) {
@@ -2029,7 +2049,11 @@ export class CampusRunnerEngine {
       this.pushHud(true);
     } else {
       this.invulnTimer = 1.3;
-      this.lecturerCloseTimer = 4.0;
+      this.lecturerCloseTimer = 4.5;
+      this.lecturer.root.visible = true;
+      if (this.lecturer.root.position.z > 7.8) {
+        this.lecturer.root.position.set(this.playerX * 0.85, 0, 7.8);
+      }
       this.triggerToast('-1 HEART!', 'red');
       this.triggerBanner('WATCH OUT! LECTURER IS CLOSING IN!');
       this.pushHud(true);
