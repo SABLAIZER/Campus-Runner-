@@ -3,28 +3,78 @@ export type SkinId =
   | 'lab_coat'
   | 'sports_kit'
   | 'engineering'
-  | 'kente_grad';
+  | 'kente_grad'
+  | 'ama'
+  | 'kwame'
+  | 'efua'
+  | 'kofi';
+
+export type SkinCategory = 'character' | 'outfit';
 
 export interface CharacterSkin {
   id: SkinId;
+  category: SkinCategory;
   name: string;
   subtitle: string;
+  badge?: string;
   cost: number;
   swatchPrimary: string;
   swatchSecondary: string;
 }
 
 export const CHARACTER_SKINS: CharacterSkin[] = [
+  // ---- Playable Characters ----
   {
     id: 'default',
-    name: 'Sage Hoodie',
-    subtitle: 'Signature hoodie & joggers',
+    category: 'character',
+    name: 'Aizer',
+    subtitle: 'Main runner · Sage hoodie & curly fade',
+    badge: 'Main',
     cost: 0,
     swatchPrimary: '#8fb86d',
     swatchSecondary: '#4e7436',
   },
   {
+    id: 'ama',
+    category: 'character',
+    name: 'Maya',
+    subtitle: 'Double afro puffs, varsity jacket & hoops',
+    cost: 60,
+    swatchPrimary: '#f59e0b',
+    swatchSecondary: '#0f766e',
+  },
+  {
+    id: 'kwame',
+    category: 'character',
+    name: 'Marcus',
+    subtitle: 'Cornrows, shades, letterman & headphones',
+    cost: 110,
+    swatchPrimary: '#b91c1c',
+    swatchSecondary: '#f8fafc',
+  },
+  {
+    id: 'efua',
+    category: 'character',
+    name: 'Zoe',
+    subtitle: 'Beaded braids, round glasses & purple hoodie',
+    cost: 160,
+    swatchPrimary: '#7c3aed',
+    swatchSecondary: '#fb7185',
+  },
+  {
+    id: 'kofi',
+    category: 'character',
+    name: 'Jayden',
+    subtitle: 'Bucket hat, sculpted locs & Kente bomber',
+    cost: 240,
+    swatchPrimary: '#1d4ed8',
+    swatchSecondary: '#eab308',
+  },
+
+  // ---- Aizer Outfits ----
+  {
     id: 'lab_coat',
+    category: 'outfit',
     name: 'Science Lab Coat',
     subtitle: 'White lab coat & safety goggles',
     cost: 40,
@@ -33,6 +83,7 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
   },
   {
     id: 'sports_kit',
+    category: 'outfit',
     name: 'Campus Sports Kit',
     subtitle: 'Red & gold jersey, shorts & headband',
     cost: 80,
@@ -41,6 +92,7 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
   },
   {
     id: 'engineering',
+    category: 'outfit',
     name: 'Engineering Vest',
     subtitle: 'High-vis safety vest & hard hat',
     cost: 120,
@@ -49,6 +101,7 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
   },
   {
     id: 'kente_grad',
+    category: 'outfit',
     name: 'Graduation Gown',
     subtitle: 'Academic gown, Kente stole & cap',
     cost: 180,

@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Settings,
   Shirt,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -27,7 +28,7 @@ import {
   saveRunFinishedToCloud,
   saveSkinStateToCloud,
 } from './game/playerSync';
-import { CHARACTER_SKINS, SkinId } from './game/skins';
+import { CHARACTER_SKINS, SkinCategory, SkinId } from './game/skins';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'start',
@@ -69,6 +70,7 @@ function CampusRunnerApp() {
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => soundEngine.getSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skinsOpen, setSkinsOpen] = useState(false);
+  const [lockerTab, setLockerTab] = useState<SkinCategory>('character');
   const [contextLost, setContextLost] = useState(false);
   const [activeToast, setActiveToast] = useState<HudSnapshot['pickupToast']>(null);
 
@@ -215,7 +217,13 @@ function CampusRunnerApp() {
     setSettingsOpen(false);
   };
 
-  const openSkins = (open: boolean) => {
+  const openSkins = (open: boolean, tab?: SkinCategory) => {
+    if (tab) {
+      setLockerTab(tab);
+    } else if (open) {
+      const current = CHARACTER_SKINS.find((s) => s.id === hud.selectedSkin);
+      setLockerTab(current?.category ?? 'character');
+    }
     setSkinsOpen(open);
     engineRef.current?.setSkinPreviewOpen(open);
   };
@@ -234,7 +242,7 @@ function CampusRunnerApp() {
 
   const handleOpenSkinsFromGameOver = () => {
     engineRef.current?.goHome();
-    openSkins(true);
+    openSkins(true, 'character');
   };
 
   const handleSkinAction = (skinId: SkinId) => {
@@ -480,8 +488,8 @@ function CampusRunnerApp() {
                     : 'border-white/15 bg-slate-950/85 text-white hover:bg-slate-900'
                 }`}
               >
-                <Shirt className="h-4 w-4" aria-hidden="true" />
-                <span>{skinsOpen ? 'Close' : 'Skins'}</span>
+                <Users className="h-4 w-4" aria-hidden="true" />
+                <span>{skinsOpen ? 'Close' : 'Characters'}</span>
               </button>
 
               <button
@@ -557,11 +565,11 @@ function CampusRunnerApp() {
 
                 <button
                   type="button"
-                  onClick={() => openSkins(true)}
+                  onClick={() => openSkins(true, 'character')}
                   className="inline-flex items-center justify-center gap-2.5 rounded-2xl border border-white/20 bg-slate-950/85 px-6 py-4 font-display text-lg font-bold text-white hover:bg-slate-900 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
                 >
-                  <Shirt className="h-5 w-5 text-amber-300" aria-hidden="true" />
-                  SKINS
+                  <Users className="h-5 w-5 text-amber-300" aria-hidden="true" />
+                  CHARACTERS
                 </button>
               </div>
             </div>
@@ -593,20 +601,52 @@ function CampusRunnerApp() {
             </div>
           ) : (
             <section
-              aria-label="Character Skins Locker"
+              aria-label="Characters and Outfits Locker"
               className="pointer-events-auto w-full max-w-4xl rounded-2xl border border-white/15 bg-slate-950/95 p-4 sm:p-5 shadow-2xl"
             >
-              <div className="flex items-center justify-between gap-4 pb-3 border-b border-white/10">
-                <div>
-                  <h2 className="font-display text-lg sm:text-xl font-extrabold text-white">
-                    Student Outfits
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Unlock and equip skins using your collected coins
-                  </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
+                <div className="flex items-center gap-3">
+                  <div>
+                    <h2 className="font-display text-lg sm:text-xl font-extrabold text-white">
+                      {lockerTab === 'character' ? 'Campus Runners' : 'Aizer Outfits'}
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      {lockerTab === 'character'
+                        ? 'Unlock and run as your favorite character'
+                        : 'Unlock outfits for Aizer using your collected coins'}
+                    </p>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {/* Tab Switcher */}
+                  <div className="inline-flex rounded-xl border border-white/15 bg-slate-900/90 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setLockerTab('character')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        lockerTab === 'character'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                      Characters (5)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLockerTab('outfit')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        lockerTab === 'outfit'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Shirt className="h-3.5 w-3.5" aria-hidden="true" />
+                      Outfits (4)
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={handlePlay}
@@ -618,7 +658,7 @@ function CampusRunnerApp() {
                   <button
                     type="button"
                     onClick={() => openSkins(false)}
-                    aria-label="Close skins locker"
+                    aria-label="Close characters locker"
                     className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-slate-900 text-slate-300 hover:text-white cursor-pointer"
                   >
                     <X className="h-4 w-4" />
@@ -626,8 +666,14 @@ function CampusRunnerApp() {
                 </div>
               </div>
 
-              <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 max-h-[38vh] overflow-y-auto pr-0.5">
-                {CHARACTER_SKINS.map((skin) => {
+              <div
+                className={`mt-3.5 grid gap-2.5 max-h-[38vh] overflow-y-auto pr-0.5 ${
+                  lockerTab === 'character'
+                    ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                }`}
+              >
+                {CHARACTER_SKINS.filter((s) => s.category === lockerTab).map((skin) => {
                   const isUnlocked = hud.unlockedSkins.includes(skin.id);
                   const isEquipped = hud.selectedSkin === skin.id;
                   const canAfford = hud.bankedCoins >= skin.cost;
@@ -670,8 +716,13 @@ function CampusRunnerApp() {
                           )}
                         </div>
 
-                        <div className="mt-2 font-display text-sm font-bold text-white leading-tight">
-                          {skin.name}
+                        <div className="mt-2 flex items-center gap-1.5 font-display text-sm font-bold text-white leading-tight">
+                          <span>{skin.name}</span>
+                          {skin.badge && (
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
+                              {skin.badge}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
                           {skin.subtitle}
@@ -764,8 +815,8 @@ function CampusRunnerApp() {
                 onClick={handleOpenSkinsFromGameOver}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-slate-900 px-4 py-3.5 font-display text-sm font-bold text-amber-300 hover:bg-slate-800 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
               >
-                <Shirt className="h-4 w-4" aria-hidden="true" />
-                SKINS
+                <Users className="h-4 w-4" aria-hidden="true" />
+                CHARS
               </button>
               <button
                 type="button"

@@ -31,16 +31,16 @@ service cloud.firestore {
 
     function isValidSkinId(skin) {
       return skin is string
-        && skin in ['default', 'lab_coat', 'sports_kit', 'engineering', 'kente_grad'];
+        && skin in ['default', 'lab_coat', 'sports_kit', 'engineering', 'kente_grad', 'ama', 'kwame', 'efua', 'kofi'];
     }
 
     function isValidSkinList(skins) {
       return skins is list
         && skins.size() >= 1
-        && skins.size() <= 5
+        && skins.size() <= 9
         && skins[0] is string
         && 'default' in skins
-        && skins.hasOnly(['default', 'lab_coat', 'sports_kit', 'engineering', 'kente_grad']);
+        && skins.hasOnly(['default', 'lab_coat', 'sports_kit', 'engineering', 'kente_grad', 'ama', 'kwame', 'efua', 'kofi']);
     }
 
     function isValidPlayerProfile(data, userId) {

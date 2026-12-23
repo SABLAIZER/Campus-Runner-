@@ -119,7 +119,68 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       pack: 0x27272a,
       packTrim: 0xeab308,
     },
+    ama: {
+      torso: 0xf59e0b,
+      trim: 0xfef3c7,
+      sleeve: 0xfef3c7,
+      pants: 0x0f766e,
+      shoe: 0xf8fafc,
+      sole: 0xf59e0b,
+      pack: 0x8b5cf6,
+      packTrim: 0xfde68a,
+    },
+    kwame: {
+      torso: 0xb91c1c,
+      trim: 0xfacc15,
+      sleeve: 0xf1f5f9,
+      pants: 0x1f2937,
+      shoe: 0xdc2626,
+      sole: 0xf8fafc,
+      pack: 0x111827,
+      packTrim: 0xb91c1c,
+    },
+    efua: {
+      torso: 0x7c3aed,
+      trim: 0xfb7185,
+      sleeve: 0x7c3aed,
+      pants: 0x1e1b4b,
+      shoe: 0xfb7185,
+      sole: 0xf8fafc,
+      pack: 0xec4899,
+      packTrim: 0xfde047,
+    },
+    kofi: {
+      torso: 0x1d4ed8,
+      trim: 0xeab308,
+      sleeve: 0x1e3a8a,
+      pants: 0x111827,
+      shoe: 0x111827,
+      sole: 0xeab308,
+      pack: 0x18181b,
+      packTrim: 0xeab308,
+    },
   }[skinId];
+
+  const isAma = skinId === 'ama';
+  const isKwame = skinId === 'kwame';
+  const isEfua = skinId === 'efua';
+  const isKofi = skinId === 'kofi';
+  const skinToneHex =
+    isAma ? 0x6b3a1f :
+    isKwame ? 0x4b2816 :
+    isEfua ? 0x8c5533 :
+    isKofi ? 0x5f341b :
+    0x724024;
+  const hairHex =
+    isEfua ? 0x1c120d :
+    isKofi ? 0x15110e :
+    0x17120f;
+  const undershirtHex =
+    skinId === 'lab_coat' ? 0x0284c7 :
+    isAma ? 0xfef3c7 :
+    isKwame ? 0x111827 :
+    isKofi ? 0xfacc15 :
+    0xa1a1aa;
 
   const torsoMat = new THREE.MeshStandardMaterial({
     color: skinColors.torso,
@@ -142,7 +203,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     bumpScale: 0.008,
   });
   const undershirtMat = new THREE.MeshStandardMaterial({
-    color: skinId === 'lab_coat' ? 0x0284c7 : 0xa1a1aa,
+    color: undershirtHex,
     roughness: 0.82,
     bumpMap: textures.fabricBump,
     bumpScale: 0.006,
@@ -168,12 +229,12 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     bumpScale: 0.008,
   });
   const skinMat = new THREE.MeshStandardMaterial({
-    color: 0x724024,
+    color: skinToneHex,
     roughness: 0.48,
     metalness: 0.02,
   });
   const hairMat = new THREE.MeshStandardMaterial({
-    color: 0x17120f,
+    color: hairHex,
     roughness: 0.9,
   });
   const fadeCapMat = new THREE.MeshStandardMaterial({
@@ -194,10 +255,11 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     roughness: 0.28,
   });
 
-  // 1. Smooth Capsule Torso & Pelvis
+  // 1. Smooth Capsule Torso & Pelvis (tailored silhouette per character)
+  const torsoWidth = isKwame ? 1.22 : isAma ? 0.98 : isEfua ? 1.0 : isKofi ? 1.16 : 1.12;
   const torsoMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.245, 0.3, 14, 24), torsoMat);
-  torsoMesh.position.set(0, 0.35, 0);
-  torsoMesh.scale.set(1.12, 1.0, 0.78);
+  torsoMesh.position.set(0, isAma ? 0.38 : 0.35, 0);
+  torsoMesh.scale.set(torsoWidth, isAma ? 0.92 : 1.0, 0.78);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   body.add(torsoMesh);
@@ -205,7 +267,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
   // Smooth rounded hip base so legs blend seamlessly
   const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.23, 18, 14), joggersMat);
   pelvis.position.set(0, 0.08, 0);
-  pelvis.scale.set(1.1, 0.75, 0.8);
+  pelvis.scale.set(isAma || isEfua ? 1.06 : 1.1, 0.75, 0.8);
   pelvis.castShadow = true;
   body.add(pelvis);
 
@@ -342,6 +404,151 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       stripeG.position.set(sx, 0.46, -0.175);
       body.add(stripeG);
     }
+  } else if (skinId === 'ama') {
+    // Cropped amber varsity jacket over cream tee + pleated teal skirt
+    const cropTee = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.22, 0.14, 20), undershirtMat);
+    cropTee.scale.set(1.06, 1.0, 0.78);
+    cropTee.position.set(0, 0.17, 0);
+    body.add(cropTee);
+
+    const jacketTrim = new THREE.Mesh(new THREE.TorusGeometry(0.222, 0.036, 10, 22), trimMat);
+    jacketTrim.rotation.x = Math.PI / 2;
+    jacketTrim.scale.set(1.02, 0.8, 1.0);
+    jacketTrim.position.set(0, 0.22, 0);
+    body.add(jacketTrim);
+
+    const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.032, 10, 20), trimMat);
+    collarRing.rotation.x = Math.PI / 2;
+    collarRing.position.set(0, 0.62, 0);
+    body.add(collarRing);
+
+    // Flared pleated campus skirt
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.225, 0.34, 0.26, 20), joggersMat);
+    skirt.scale.set(1.08, 1.0, 0.86);
+    skirt.position.set(0, 0.01, 0);
+    skirt.castShadow = true;
+    body.add(skirt);
+
+    const skirtHem = new THREE.Mesh(new THREE.TorusGeometry(0.328, 0.018, 8, 22), torsoMat);
+    skirtHem.rotation.x = Math.PI / 2;
+    skirtHem.scale.set(1.08, 0.86, 1.0);
+    skirtHem.position.set(0, -0.105, 0);
+    body.add(skirtHem);
+
+    // Gold snap buttons down the front
+    for (const by of [0.32, 0.43, 0.54]) {
+      const snap = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), trimMat);
+      snap.position.set(0, by, -0.195);
+      body.add(snap);
+    }
+  } else if (skinId === 'kwame') {
+    // Letterman varsity jacket with gold chest stripe, snaps & headphones on neck
+    const varsityRib = new THREE.Mesh(new THREE.TorusGeometry(0.242, 0.044, 12, 24), sleeveMat);
+    varsityRib.rotation.x = Math.PI / 2;
+    varsityRib.scale.set(1.2, 0.8, 1.0);
+    varsityRib.position.set(0, 0.11, 0);
+    body.add(varsityRib);
+
+    const letterPatch = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), trimMat);
+    letterPatch.scale.set(0.95, 1.15, 0.25);
+    letterPatch.position.set(0.13, 0.44, -0.196);
+    body.add(letterPatch);
+
+    const snapMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 });
+    for (const by of [0.24, 0.36, 0.48]) {
+      const snap = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), snapMat);
+      snap.position.set(0, by, -0.206);
+      body.add(snap);
+    }
+
+    // Over-ear studio headphones resting around Kwame's neck
+    const hpMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.3, metalness: 0.4 });
+    const hpAccent = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.55 });
+    const neckBand = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.022, 10, 22), hpMat);
+    neckBand.rotation.x = Math.PI / 2 - 0.18;
+    neckBand.position.set(0, 0.63, 0.01);
+    body.add(neckBand);
+    for (const hx of [-0.14, 0.14]) {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.04, 14), hpMat);
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(hx, 0.615, -0.09);
+      body.add(cup);
+      const cupRing = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.01, 8, 14), hpAccent);
+      cupRing.rotation.y = Math.PI / 2;
+      cupRing.position.set(hx + (hx < 0 ? -0.02 : 0.02), 0.615, -0.09);
+      body.add(cupRing);
+    }
+  } else if (skinId === 'efua') {
+    // Cozy oversized purple hoodie dress with coral trim & front pouch
+    const dressSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.33, 0.3, 22), torsoMat);
+    dressSkirt.scale.set(1.06, 1.0, 0.82);
+    dressSkirt.position.set(0, 0.01, 0);
+    dressSkirt.castShadow = true;
+    body.add(dressSkirt);
+
+    const dressHem = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.026, 10, 24), trimMat);
+    dressHem.rotation.x = Math.PI / 2;
+    dressHem.scale.set(1.06, 0.82, 1.0);
+    dressHem.position.set(0, -0.125, 0);
+    body.add(dressHem);
+
+    const pocket = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.12, 10, 16), trimMat);
+    pocket.rotation.z = Math.PI / 2;
+    pocket.scale.set(0.92, 1.0, 0.5);
+    pocket.position.set(0, 0.21, -0.175);
+    body.add(pocket);
+
+    const hoodCowl = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.14, 12, 20), trimMat);
+    hoodCowl.rotation.z = Math.PI / 2;
+    hoodCowl.rotation.x = -0.3;
+    hoodCowl.scale.set(1.04, 1.0, 0.82);
+    hoodCowl.position.set(0, 0.625, 0.15);
+    body.add(hoodCowl);
+
+    for (const sx of [-0.05, 0.05]) {
+      const draw = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.16, 6, 10), trimMat);
+      draw.position.set(sx, 0.49, -0.195);
+      body.add(draw);
+    }
+  } else if (skinId === 'kofi') {
+    // Royal cobalt & Kente-accented bomber jacket with gold zipper & chain
+    const kenteRed = new THREE.MeshStandardMaterial({ color: 0xce1126, roughness: 0.48 });
+    const kenteGold = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.36, metalness: 0.35 });
+    const kenteGreen = new THREE.MeshStandardMaterial({ color: 0x006b3f, roughness: 0.48 });
+
+    const chestBandG = new THREE.Mesh(new THREE.TorusGeometry(0.258, 0.022, 8, 24), kenteGreen);
+    chestBandG.rotation.x = Math.PI / 2;
+    chestBandG.scale.set(1.14, 0.8, 1.0);
+    chestBandG.position.set(0, 0.45, 0);
+    body.add(chestBandG);
+
+    const chestBandY = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.022, 8, 24), kenteGold);
+    chestBandY.rotation.x = Math.PI / 2;
+    chestBandY.scale.set(1.14, 0.8, 1.0);
+    chestBandY.position.set(0, 0.4, 0);
+    body.add(chestBandY);
+
+    const chestBandR = new THREE.Mesh(new THREE.TorusGeometry(0.258, 0.022, 8, 24), kenteRed);
+    chestBandR.rotation.x = Math.PI / 2;
+    chestBandR.scale.set(1.14, 0.8, 1.0);
+    chestBandR.position.set(0, 0.35, 0);
+    body.add(chestBandR);
+
+    const zipper = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.44, 6, 10), kenteGold);
+    zipper.position.set(0, 0.36, -0.205);
+    body.add(zipper);
+
+    const waistRib = new THREE.Mesh(new THREE.TorusGeometry(0.236, 0.044, 12, 24), joggersMat);
+    waistRib.rotation.x = Math.PI / 2;
+    waistRib.scale.set(1.16, 0.8, 1.0);
+    waistRib.position.set(0, 0.1, 0);
+    body.add(waistRib);
+
+    // Gold chain necklace
+    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.013, 8, 20), kenteGold);
+    chain.rotation.x = Math.PI / 2 - 0.5;
+    chain.position.set(0, 0.585, -0.1);
+    body.add(chain);
   }
 
   // 2. Smooth Rounded Green Backpack (on +Z back side)
@@ -406,7 +613,26 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
   smile.rotation.z = Math.PI + Math.PI * 0.11;
   head.add(smile);
 
-  const irisMat = new THREE.MeshStandardMaterial({ color: 0x3b1d0e, roughness: 0.2 });
+  // Cute rosy blush cheeks for Ama & Efua
+  if (isAma || isEfua) {
+    const blushMat = new THREE.MeshStandardMaterial({
+      color: isAma ? 0xe11d48 : 0xf43f5e,
+      roughness: 0.75,
+      transparent: true,
+      opacity: 0.34,
+    });
+    for (const bx of [-0.145, 0.145]) {
+      const blush = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), blushMat);
+      blush.scale.set(1.2, 0.7, 0.35);
+      blush.position.set(bx, 0.225, -0.195);
+      head.add(blush);
+    }
+  }
+
+  const irisMat = new THREE.MeshStandardMaterial({
+    color: isEfua ? 0x5b21b6 : 0x3b1d0e,
+    roughness: 0.2,
+  });
   const pupilMat = new THREE.MeshStandardMaterial({ color: 0x0a0908, roughness: 0.12 });
   const browMat = new THREE.MeshStandardMaterial({ color: 0x16110e, roughness: 0.82 });
 
@@ -433,60 +659,282 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
 
     const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.058, 6, 10), browMat);
     brow.position.set(ex, 0.352, -0.214);
-    brow.rotation.z = Math.PI / 2 + (ex < 0 ? 0.1 : -0.1);
+    brow.rotation.z = Math.PI / 2 + (ex < 0 ? (isKwame || isKofi ? -0.06 : 0.1) : (isKwame || isKofi ? 0.06 : -0.1));
     head.add(brow);
   }
 
-  // Tapered fade base + lush curly black hair made of many small spheres
-  const fadeCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.246, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.44),
-    fadeCapMat,
-  );
-  fadeCap.position.set(0, 0.28, 0.02);
-  fadeCap.rotation.x = 0.22;
-  head.add(fadeCap);
+  // ---- Character-Specific Hairstyles & Facial Accessories ----
+  if (isAma) {
+    // Smooth dark base cap + iconic Double Afro Puffs with gold hair ties & hoop earrings
+    const hairBase = new THREE.Mesh(
+      new THREE.SphereGeometry(0.248, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      hairMat,
+    );
+    hairBase.position.set(0, 0.28, 0.025);
+    hairBase.rotation.x = 0.24;
+    head.add(hairBase);
 
-  const curlCrown: [number, number, number, number][] = [
-    // Top crown layer
-    [0, 0.5, 0, 0.095],
-    [-0.085, 0.495, -0.02, 0.085],
-    [0.085, 0.495, -0.02, 0.085],
-    [-0.055, 0.48, -0.11, 0.082],
-    [0.055, 0.48, -0.11, 0.082],
-    [0, 0.485, -0.145, 0.078],
-    // Forehead curls
-    [-0.12, 0.455, -0.095, 0.074],
-    [0.12, 0.455, -0.095, 0.074],
-    [-0.09, 0.435, -0.165, 0.068],
-    [0.09, 0.435, -0.165, 0.068],
-    [-0.03, 0.455, -0.185, 0.066],
-    [0.03, 0.455, -0.185, 0.066],
-    // Side & temple curls
-    [-0.155, 0.445, -0.015, 0.08],
-    [0.155, 0.445, -0.015, 0.08],
-    [-0.17, 0.39, -0.06, 0.066],
-    [0.17, 0.39, -0.06, 0.066],
-    [-0.165, 0.405, 0.06, 0.076],
-    [0.165, 0.405, 0.06, 0.076],
-    // Upper back & crown curls
-    [-0.11, 0.47, 0.095, 0.085],
-    [0.11, 0.47, 0.095, 0.085],
-    [0, 0.49, 0.11, 0.09],
-    [-0.075, 0.42, 0.165, 0.08],
-    [0.075, 0.42, 0.165, 0.08],
-    [0, 0.43, 0.18, 0.082],
-    // Lower back curls
-    [-0.12, 0.35, 0.165, 0.07],
-    [0.12, 0.35, 0.165, 0.07],
-    [-0.055, 0.34, 0.2, 0.072],
-    [0.055, 0.34, 0.2, 0.072],
-    [0, 0.29, 0.21, 0.066],
-  ];
-  for (const [cx, cy, cz, cr] of curlCrown) {
-    const curl = new THREE.Mesh(new THREE.SphereGeometry(cr, 12, 10), hairMat);
-    curl.position.set(cx, cy, cz);
-    curl.castShadow = true;
-    head.add(curl);
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.78, roughness: 0.24 });
+
+    for (const px of [-0.21, 0.21]) {
+      // Gold hair tie ring
+      const tie = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.016, 10, 18), goldMat);
+      tie.position.set(px * 0.9, 0.455, 0.03);
+      tie.rotation.y = px < 0 ? 0.75 : -0.75;
+      head.add(tie);
+
+      // Lush rounded puff made of clustered spheres
+      const mainPuff = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 14), hairMat);
+      mainPuff.position.set(px * 1.18, 0.495, 0.035);
+      mainPuff.castShadow = true;
+      head.add(mainPuff);
+
+      const puffOffsets: [number, number, number, number][] = [
+        [0.06, 0.055, 0.02, 0.062],
+        [-0.06, 0.055, -0.02, 0.062],
+        [0.02, 0.065, -0.055, 0.06],
+        [0.02, -0.04, 0.065, 0.058],
+        [-0.03, 0.01, 0.07, 0.06],
+      ];
+      for (const [ox, oy, oz, r] of puffOffsets) {
+        const tuft = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), hairMat);
+        tuft.position.set(px * 1.18 + ox, 0.495 + oy, 0.035 + oz);
+        head.add(tuft);
+      }
+
+      // Gold hoop earrings
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.008, 8, 18), goldMat);
+      hoop.position.set(px < 0 ? -0.245 : 0.245, 0.195, 0.02);
+      hoop.rotation.y = Math.PI / 2;
+      head.add(hoop);
+    }
+
+    // Sweet forehead curly swoops
+    for (const fx of [-0.07, 0, 0.07]) {
+      const babyCurl = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), hairMat);
+      babyCurl.position.set(fx, 0.455, -0.17);
+      head.add(babyCurl);
+    }
+  } else if (isKwame) {
+    // Sleek sculpted cornrow ridges sweeping front-to-back + retro dark sunglasses
+    const fadeCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.246, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.45),
+      fadeCapMat,
+    );
+    fadeCap.position.set(0, 0.275, 0.02);
+    fadeCap.rotation.x = 0.2;
+    head.add(fadeCap);
+
+    const goldBeadMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.72, roughness: 0.28 });
+    for (const rx of [-0.135, -0.068, 0, 0.068, 0.135]) {
+      const row = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.28, 10, 14), hairMat);
+      row.rotation.x = Math.PI / 2 - 0.16;
+      row.position.set(rx, 0.47 - Math.abs(rx) * 0.35, 0.035);
+      row.castShadow = true;
+      head.add(row);
+
+      const endBead = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), goldBeadMat);
+      endBead.position.set(rx, 0.38 - Math.abs(rx) * 0.25, 0.2);
+      head.add(endBead);
+    }
+
+    // Cool rounded sunglasses with silver bridge
+    const shadeFrameMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.25, metalness: 0.4 });
+    const shadeLensMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.08, metalness: 0.75 });
+    const silverMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.18 });
+    const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.05, 8), silverMat);
+    bridge.rotation.z = Math.PI / 2;
+    bridge.position.set(0, 0.285, -0.244);
+    head.add(bridge);
+
+    for (const gx of [-0.084, 0.084]) {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.011, 10, 22), shadeFrameMat);
+      rim.position.set(gx, 0.28, -0.24);
+      head.add(rim);
+
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.056, 20), shadeLensMat);
+      lens.position.set(gx, 0.28, -0.24);
+      head.add(lens);
+
+      const temple = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.21, 8), shadeFrameMat);
+      temple.rotation.x = Math.PI / 2;
+      temple.position.set(gx + (gx < 0 ? -0.058 : 0.058), 0.28, -0.135);
+      head.add(temple);
+    }
+  } else if (isEfua) {
+    // Stylish braided pigtails with colorful beads + round gold wire glasses
+    const hairBase = new THREE.Mesh(
+      new THREE.SphereGeometry(0.248, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      hairMat,
+    );
+    hairBase.position.set(0, 0.282, 0.02);
+    hairBase.rotation.x = 0.22;
+    head.add(hairBase);
+
+    const beadColors = [0xfb7185, 0xfde047, 0x38bdf8];
+    for (const side of [-1, 1]) {
+      const braid = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.34, 10, 14), hairMat);
+      braid.position.set(side * 0.245, 0.18, 0.065);
+      braid.rotation.z = side * 0.16;
+      braid.castShadow = true;
+      head.add(braid);
+
+      const backBraid = new THREE.Mesh(new THREE.CapsuleGeometry(0.034, 0.3, 10, 14), hairMat);
+      backBraid.position.set(side * 0.16, 0.16, 0.18);
+      backBraid.rotation.z = side * 0.08;
+      head.add(backBraid);
+
+      beadColors.forEach((col, bi) => {
+        const bead = new THREE.Mesh(
+          new THREE.SphereGeometry(0.028, 10, 8),
+          new THREE.MeshStandardMaterial({ color: col, roughness: 0.25 }),
+        );
+        bead.position.set(side * (0.255 + bi * 0.01), 0.04 + bi * 0.055, 0.065);
+        head.add(bead);
+      });
+    }
+
+    // Round gold wire glasses
+    const goldFrameMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.85, roughness: 0.2 });
+    const glassLensMat = new THREE.MeshStandardMaterial({
+      color: 0xe9d5ff,
+      roughness: 0.08,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.046, 8), goldFrameMat);
+    bridge.rotation.z = Math.PI / 2;
+    bridge.position.set(0, 0.282, -0.244);
+    head.add(bridge);
+    for (const gx of [-0.084, 0.084]) {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.008, 10, 24), goldFrameMat);
+      rim.position.set(gx, 0.28, -0.242);
+      head.add(rim);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.056, 22), glassLensMat);
+      lens.position.set(gx, 0.28, -0.242);
+      head.add(lens);
+    }
+
+    // Sleek glowing wireless headphones worn over hair
+    const hpMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28 });
+    const hpGlow = new THREE.MeshStandardMaterial({ color: 0xfb7185, emissive: 0xfb7185, emissiveIntensity: 0.5 });
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.258, 0.022, 10, 24, Math.PI), hpMat);
+    band.position.set(0, 0.295, 0.01);
+    head.add(band);
+    for (const hx of [-0.262, 0.262]) {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.048, 16), hpMat);
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(hx, 0.27, 0.01);
+      head.add(cup);
+      const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.009, 8, 16), hpGlow);
+      glowRing.rotation.y = Math.PI / 2;
+      glowRing.position.set(hx + (hx < 0 ? -0.025 : 0.025), 0.27, 0.01);
+      head.add(glowRing);
+    }
+  } else if (isKofi) {
+    // Thick sweeping dreadlocks with gold cuff beads + rounded bucket hat with Ghana band
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.78, roughness: 0.24 });
+    const locAngles = [-0.85, -0.55, -0.28, 0, 0.28, 0.55, 0.85];
+    locAngles.forEach((ang, idx) => {
+      const lx = Math.sin(ang) * 0.22;
+      const lz = Math.cos(ang) * 0.2;
+      const loc = new THREE.Mesh(new THREE.CapsuleGeometry(0.029, 0.28 + (idx % 2) * 0.05, 8, 12), hairMat);
+      loc.position.set(lx, 0.21, lz + 0.03);
+      loc.rotation.x = 0.25;
+      loc.rotation.z = -ang * 0.14;
+      loc.castShadow = true;
+      head.add(loc);
+
+      if (idx % 2 === 0) {
+        const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.032, 10), goldMat);
+        cuff.position.set(lx * 1.03, 0.14, lz + 0.045);
+        cuff.rotation.x = 0.25;
+        head.add(cuff);
+      }
+    });
+
+    // Soft rounded canvas bucket hat with Ghana tricolour stripe
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.82 });
+    const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.265, 0.18, 24), hatMat);
+    hatCrown.position.set(0, 0.455, 0);
+    hatCrown.castShadow = true;
+    head.add(hatCrown);
+
+    const hatTop = new THREE.Mesh(new THREE.SphereGeometry(0.216, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.35), hatMat);
+    hatTop.position.set(0, 0.47, 0);
+    hatTop.scale.set(1, 0.38, 1);
+    head.add(hatTop);
+
+    const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.268, 0.36, 0.075, 28), hatMat);
+    hatBrim.position.set(0, 0.365, -0.01);
+    hatBrim.castShadow = true;
+    head.add(hatBrim);
+
+    // Ghana tricolour band around the bucket hat
+    const bandR = new THREE.Mesh(new THREE.CylinderGeometry(0.262, 0.268, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0xce1126, roughness: 0.5 }));
+    bandR.position.set(0, 0.415, 0);
+    head.add(bandR);
+    const bandY = new THREE.Mesh(new THREE.CylinderGeometry(0.265, 0.271, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }));
+    bandY.position.set(0, 0.394, 0);
+    head.add(bandY);
+    const bandG = new THREE.Mesh(new THREE.CylinderGeometry(0.268, 0.274, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0x006b3f, roughness: 0.5 }));
+    bandG.position.set(0, 0.373, 0);
+    head.add(bandG);
+  } else {
+    // Tapered fade base + lush curly black hair made of many small spheres (Aizer)
+    const fadeCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.246, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.44),
+      fadeCapMat,
+    );
+    fadeCap.position.set(0, 0.28, 0.02);
+    fadeCap.rotation.x = 0.22;
+    head.add(fadeCap);
+
+    const curlCrown: [number, number, number, number][] = [
+      // Top crown layer
+      [0, 0.5, 0, 0.095],
+      [-0.085, 0.495, -0.02, 0.085],
+      [0.085, 0.495, -0.02, 0.085],
+      [-0.055, 0.48, -0.11, 0.082],
+      [0.055, 0.48, -0.11, 0.082],
+      [0, 0.485, -0.145, 0.078],
+      // Forehead curls
+      [-0.12, 0.455, -0.095, 0.074],
+      [0.12, 0.455, -0.095, 0.074],
+      [-0.09, 0.435, -0.165, 0.068],
+      [0.09, 0.435, -0.165, 0.068],
+      [-0.03, 0.455, -0.185, 0.066],
+      [0.03, 0.455, -0.185, 0.066],
+      // Side & temple curls
+      [-0.155, 0.445, -0.015, 0.08],
+      [0.155, 0.445, -0.015, 0.08],
+      [-0.17, 0.39, -0.06, 0.066],
+      [0.17, 0.39, -0.06, 0.066],
+      [-0.165, 0.405, 0.06, 0.076],
+      [0.165, 0.405, 0.06, 0.076],
+      // Upper back & crown curls
+      [-0.11, 0.47, 0.095, 0.085],
+      [0.11, 0.47, 0.095, 0.085],
+      [0, 0.49, 0.11, 0.09],
+      [-0.075, 0.42, 0.165, 0.08],
+      [0.075, 0.42, 0.165, 0.08],
+      [0, 0.43, 0.18, 0.082],
+      // Lower back curls
+      [-0.12, 0.35, 0.165, 0.07],
+      [0.12, 0.35, 0.165, 0.07],
+      [-0.055, 0.34, 0.2, 0.072],
+      [0.055, 0.34, 0.2, 0.072],
+      [0, 0.29, 0.21, 0.066],
+    ];
+    for (const [cx, cy, cz, cr] of curlCrown) {
+      const curl = new THREE.Mesh(new THREE.SphereGeometry(cr, 12, 10), hairMat);
+      curl.position.set(cx, cy, cz);
+      curl.castShadow = true;
+      head.add(curl);
+    }
   }
 
   // Skin-specific Headwear (smooth rounded geometry)
@@ -618,7 +1066,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     kneePivot.position.set(0, -0.36, 0);
     legPivot.add(kneePivot);
 
-    if (skinId === 'sports_kit') {
+    if (skinId === 'sports_kit' || isAma) {
       const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.14, 10, 16), skinMat);
       calf.position.y = -0.12;
       calf.castShadow = true;

@@ -52,7 +52,7 @@ function sanitizeSkinList(raw: unknown): SkinId[] {
         typeof item === 'string' &&
         VALID_SKIN_IDS.has(item as SkinId) &&
         !result.includes(item as SkinId) &&
-        result.length < 5
+        result.length < CHARACTER_SKINS.length
       ) {
         result.push(item as SkinId);
       }

@@ -34,12 +34,12 @@
         },
         "unlockedSkins": {
           "type": "array",
-          "description": "Bounded list of unlocked character skin IDs (1 to 5 items, always includes default)."
+          "description": "Bounded list of unlocked character and outfit IDs (1 to 9 items, always includes default)."
         },
         "selectedSkin": {
           "type": "string",
-          "description": "Currently equipped character skin ID.",
-          "enum": ["default", "lab_coat", "sports_kit", "engineering", "kente_grad"]
+          "description": "Currently equipped character or outfit ID.",
+          "enum": ["default", "lab_coat", "sports_kit", "engineering", "kente_grad", "ama", "kwame", "efua", "kofi"]
         },
         "runsPlayed": {
           "type": "integer",
