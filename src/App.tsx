@@ -7,6 +7,7 @@ import {
   Home,
   Lock,
   LogOut,
+  Magnet,
   Pause,
   Play,
   RotateCcw,
@@ -16,6 +17,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -45,6 +47,8 @@ const INITIAL_HUD: HudSnapshot = {
   currentCampus: null,
   eventBanner: null,
   pickupToast: null,
+  heldPowerUp: null,
+  activePowerUp: null,
 };
 
 function formatTime(sec: number): string {
@@ -208,6 +212,10 @@ function CampusRunnerApp() {
 
   const handleTogglePause = () => {
     engineRef.current?.togglePause();
+  };
+
+  const handleActivatePowerUp = () => {
+    engineRef.current?.activateHeldPowerUp();
   };
 
   const handleCloseAudioModal = () => {
@@ -426,11 +434,101 @@ function CampusRunnerApp() {
         </div>
       )}
 
+      {/* Active Power-Up Timer Bar */}
+      {hud.phase === 'playing' && hud.activePowerUp && (
+        <div className="pointer-events-none fixed top-5 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[240px]">
+          <div
+            className={`rounded-xl border bg-slate-950/90 px-3.5 py-2 shadow-xl ${
+              hud.activePowerUp.kind === 'speed'
+                ? 'border-cyan-400/50'
+                : 'border-rose-400/50'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+              <span
+                className={`inline-flex items-center gap-1.5 ${
+                  hud.activePowerUp.kind === 'speed' ? 'text-cyan-300' : 'text-rose-300'
+                }`}
+              >
+                {hud.activePowerUp.kind === 'speed' ? (
+                  <Zap className="h-3.5 w-3.5 fill-cyan-300" aria-hidden="true" />
+                ) : (
+                  <Magnet className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {hud.activePowerUp.kind === 'speed' ? 'SPEED BOOST' : 'COIN MAGNET'}
+              </span>
+              <span className="font-score text-white">
+                {hud.activePowerUp.remaining.toFixed(1)}s
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`h-full rounded-full transition-[width] duration-75 ${
+                  hud.activePowerUp.kind === 'speed'
+                    ? 'bg-gradient-to-r from-cyan-400 to-lime-300'
+                    : 'bg-gradient-to-r from-rose-500 to-amber-300'
+                }`}
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, (hud.activePowerUp.remaining / hud.activePowerUp.duration) * 100),
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Held Power-Up Slot (Double-tap anywhere, press E/Shift, or click) */}
+      {hud.phase === 'playing' && hud.heldPowerUp && !hud.paused && (
+        <button
+          type="button"
+          onClick={handleActivatePowerUp}
+          aria-label={
+            hud.heldPowerUp === 'speed'
+              ? 'Activate Speed Boost (or double-tap screen)'
+              : 'Activate Coin Magnet (or double-tap screen)'
+          }
+          className={`fixed bottom-14 right-4 sm:right-6 z-20 flex items-center gap-3 rounded-2xl border px-4 py-3 text-left shadow-2xl active:scale-95 transition-transform cursor-pointer animate-pulse ${
+            hud.heldPowerUp === 'speed'
+              ? 'border-cyan-400/80 bg-slate-950/92'
+              : 'border-rose-400/80 bg-slate-950/92'
+          }`}
+        >
+          <span
+            className={`flex h-11 w-11 items-center justify-center rounded-xl shrink-0 ${
+              hud.heldPowerUp === 'speed'
+                ? 'bg-cyan-500/20 text-cyan-300'
+                : 'bg-rose-500/20 text-rose-300'
+            }`}
+          >
+            {hud.heldPowerUp === 'speed' ? (
+              <Zap className="h-6 w-6 fill-cyan-300" aria-hidden="true" />
+            ) : (
+              <Magnet className="h-6 w-6" aria-hidden="true" />
+            )}
+          </span>
+          <span className="flex flex-col leading-tight">
+            <span className="font-display text-sm font-extrabold text-white whitespace-nowrap">
+              {hud.heldPowerUp === 'speed' ? 'Speed Boost' : 'Coin Magnet'}
+            </span>
+            <span
+              className={`text-[11px] font-bold tracking-wide whitespace-nowrap ${
+                hud.heldPowerUp === 'speed' ? 'text-cyan-300' : 'text-amber-300'
+              }`}
+            >
+              Double-tap · E
+            </span>
+          </span>
+        </button>
+      )}
+
       {/* Subtle Bottom Controls Hint during Play */}
       {hud.phase === 'playing' && (
         <div className="pointer-events-none fixed bottom-4 left-1/2 z-10 -translate-x-1/2">
           <div className="rounded-lg bg-slate-950/70 px-3.5 py-1.5 text-[11px] sm:text-xs font-medium text-slate-200 whitespace-nowrap">
-            Swipe or Arrow Keys to Steer · Space / Up to Jump · Down to Slide
+            Swipe or Arrow Keys to Steer · Space / Up to Jump · Down to Slide · Double-Tap Power-Up
           </div>
         </div>
       )}
@@ -579,23 +677,23 @@ function CampusRunnerApp() {
 
           {/* Bottom Area: Guide OR Interactive Skins Locker */}
           {!skinsOpen ? (
-            <div className="w-full max-w-2xl rounded-2xl border border-white/15 bg-slate-950/85 px-5 py-3.5 text-xs sm:text-sm text-slate-200">
+            <div className="w-full max-w-3xl rounded-2xl border border-white/15 bg-slate-950/85 px-5 py-3.5 text-xs sm:text-sm text-slate-200">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 <div>
                   <div className="font-bold text-amber-300">Gold Coins</div>
-                  <div className="text-slate-300">+10 pts · Unlock Skins</div>
+                  <div className="text-slate-300">+10 pts · Unlock Runners</div>
                 </div>
                 <div>
-                  <div className="font-bold text-emerald-300">Past Questions</div>
-                  <div className="text-slate-300">+50 pts</div>
+                  <div className="font-bold text-cyan-300">Energy Drink</div>
+                  <div className="text-slate-300">Double-tap · Speed Shield</div>
+                </div>
+                <div>
+                  <div className="font-bold text-rose-300">Coin Magnet</div>
+                  <div className="text-slate-300">Double-tap · Pull Coins</div>
                 </div>
                 <div>
                   <div className="font-bold text-sky-300">Pure Water</div>
                   <div className="text-slate-300">+1 Life Heart</div>
-                </div>
-                <div>
-                  <div className="font-bold text-white">Every 30s</div>
-                  <div className="text-slate-300">Speed Increases</div>
                 </div>
               </div>
             </div>

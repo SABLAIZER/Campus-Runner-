@@ -1976,6 +1976,165 @@ export function createPureWaterCollectible(textures: TextureBundle): THREE.Group
   return group;
 }
 
+export function createEnergyDrinkCollectible(): THREE.Group {
+  const group = new THREE.Group();
+
+  const canMat = new THREE.MeshPhysicalMaterial({
+    color: 0x06b6d4,
+    metalness: 0.72,
+    roughness: 0.22,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.14,
+    emissive: 0x0891b2,
+    emissiveIntensity: 0.35,
+  });
+  const silverMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.92,
+    roughness: 0.18,
+  });
+  const boltMat = new THREE.MeshStandardMaterial({
+    color: 0xbef264,
+    emissive: 0x84cc16,
+    emissiveIntensity: 0.95,
+    roughness: 0.2,
+  });
+  const auraMat = new THREE.MeshBasicMaterial({
+    color: 0x67e8f9,
+    transparent: true,
+    opacity: 0.55,
+  });
+
+  // Tilted sleek energy drink can body
+  const canGroup = new THREE.Group();
+  canGroup.rotation.z = -0.18;
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.72, 22), canMat);
+  body.castShadow = true;
+  canGroup.add(body);
+
+  const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.08, 22), silverMat);
+  shoulder.position.y = 0.4;
+  canGroup.add(shoulder);
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.06, 22), silverMat);
+  base.position.y = -0.39;
+  canGroup.add(base);
+
+  const topRim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.022, 8, 22), silverMat);
+  topRim.rotation.x = Math.PI / 2;
+  topRim.position.y = 0.44;
+  canGroup.add(topRim);
+
+  // Pull tab ring
+  const tab = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 8, 12), silverMat);
+  tab.rotation.x = Math.PI / 2;
+  tab.position.set(0.03, 0.445, 0);
+  canGroup.add(tab);
+
+  // Glowing lime accent bands
+  for (const by of [-0.18, 0.18]) {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.244, 0.016, 8, 24), boltMat);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = by;
+    canGroup.add(band);
+  }
+
+  // Sculpted lightning bolt floating cleanly on front & back of the can
+  const boltShape = new THREE.Shape();
+  boltShape.moveTo(0.03, 0.19);
+  boltShape.lineTo(-0.09, 0.01);
+  boltShape.lineTo(-0.01, 0.01);
+  boltShape.lineTo(-0.05, -0.19);
+  boltShape.lineTo(0.09, 0.03);
+  boltShape.lineTo(0.01, 0.03);
+  boltShape.closePath();
+
+  const boltGeo = new THREE.ExtrudeGeometry(boltShape, { depth: 0.03, bevelEnabled: false });
+  boltGeo.center();
+  for (const side of [-1, 1]) {
+    const bolt = new THREE.Mesh(boltGeo, boltMat);
+    bolt.position.set(0, 0, side * 0.255);
+    canGroup.add(bolt);
+  }
+
+  group.add(canGroup);
+
+  // Equatorial glowing energy halo
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.025, 10, 28), auraMat);
+  halo.rotation.x = Math.PI / 2.2;
+  halo.position.y = -0.32;
+  group.add(halo);
+
+  return group;
+}
+
+export function createCoinMagnetCollectible(): THREE.Group {
+  const group = new THREE.Group();
+
+  const redMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe11d48,
+    metalness: 0.35,
+    roughness: 0.24,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    emissive: 0xbe123c,
+    emissiveIntensity: 0.32,
+  });
+  const tipMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    metalness: 0.92,
+    roughness: 0.16,
+    emissive: 0x94a3b8,
+    emissiveIntensity: 0.18,
+  });
+  const goldWaveMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.65,
+  });
+
+  const magnet = new THREE.Group();
+  magnet.rotation.z = Math.PI; // Arch curving upward/outward like classic magnet
+  magnet.position.y = 0.04;
+
+  // Smooth rounded U-arc body
+  const arc = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.095, 14, 24, Math.PI), redMat);
+  arc.castShadow = true;
+  magnet.add(arc);
+
+  // Straight legs + metallic silver pole tips
+  for (const sx of [-0.28, 0.28]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.24, 16), redMat);
+    leg.position.set(sx, -0.12, 0);
+    leg.castShadow = true;
+    magnet.add(leg);
+
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.13, 16), tipMat);
+    tip.position.set(sx, -0.29, 0);
+    tip.castShadow = true;
+    magnet.add(tip);
+  }
+
+  group.add(magnet);
+
+  // Delicate floating magnetic wave ring around poles
+  const waveRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.022, 10, 28), goldWaveMat);
+  waveRing.rotation.x = Math.PI / 2.2;
+  waveRing.position.y = -0.3;
+  group.add(waveRing);
+
+  // Two tiny orbiting gold sparks representing pulled coins
+  const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  for (const sx of [-0.36, 0.36]) {
+    const spark = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), sparkMat);
+    spark.position.set(sx, 0.32, 0);
+    group.add(spark);
+  }
+
+  return group;
+}
+
 // ---------- UNIVERSITY OF GHANA CAMPUS ARCHITECTURE ----------
 
 export function createAkuafoHall(textures: TextureBundle): THREE.Group {

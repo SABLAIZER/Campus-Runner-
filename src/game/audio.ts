@@ -531,6 +531,119 @@ class SoundEngine {
     osc.start(now + 0.008);
     osc.stop(now + 0.14);
   }
+
+  public playPowerUpPickup(): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    const notes = [659.25, 880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + idx * 0.045;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    });
+  }
+
+  public playPowerUpActivate(kind: 'speed' | 'magnet'): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+
+    if (kind === 'speed') {
+      // Turbo energy surge whoosh + chord
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(920, now + 0.34);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2400, now);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(dest);
+      osc.start(now);
+      osc.stop(now + 0.4);
+
+      const chord = [523.25, 659.25, 1046.5];
+      chord.forEach((f, i) => {
+        const c = ctx.createOscillator();
+        const cg = ctx.createGain();
+        c.type = 'triangle';
+        const t = now + 0.05 + i * 0.03;
+        c.frequency.setValueAtTime(f, t);
+        cg.gain.setValueAtTime(0.1, t);
+        cg.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+        c.connect(cg);
+        cg.connect(dest);
+        c.start(t);
+        c.stop(t + 0.32);
+      });
+    } else {
+      // Resonant magnetic hum + bright shimmer
+      const hum = ctx.createOscillator();
+      const hg = ctx.createGain();
+      hum.type = 'sine';
+      hum.frequency.setValueAtTime(220, now);
+      hum.frequency.exponentialRampToValueAtTime(440, now + 0.25);
+      hg.gain.setValueAtTime(0.16, now);
+      hg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      hum.connect(hg);
+      hg.connect(dest);
+      hum.start(now);
+      hum.stop(now + 0.38);
+
+      const shimmer = [783.99, 987.77, 1318.51];
+      shimmer.forEach((f, i) => {
+        const s = ctx.createOscillator();
+        const sg = ctx.createGain();
+        s.type = 'sine';
+        const t = now + i * 0.05;
+        s.frequency.setValueAtTime(f, t);
+        sg.gain.setValueAtTime(0.1, t);
+        sg.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+        s.connect(sg);
+        sg.connect(dest);
+        s.start(t);
+        s.stop(t + 0.24);
+      });
+    }
+  }
+
+  public playPowerUpEnd(): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    const notes = [587.33, 440, 329.63];
+    notes.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.055;
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.08, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();
