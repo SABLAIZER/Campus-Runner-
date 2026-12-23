@@ -644,6 +644,73 @@ class SoundEngine {
       osc.stop(t + 0.15);
     });
   }
+
+  public playComboPop(combo: number): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    const pitchBoost = Math.min(combo, 5) * 90;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880 + pitchBoost, now);
+    osc.frequency.exponentialRampToValueAtTime(1174 + pitchBoost, now + 0.09);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playTrotroHorn(): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    // Double short Ghana Trotro horn beep-beep!
+    for (const offset of [0, 0.15]) {
+      for (const freq of [340, 428]) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        const t = now + offset;
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.045, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1400, t);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(dest);
+        osc.start(t);
+        osc.stop(t + 0.11);
+      }
+    }
+  }
+
+  public playMissionClaim(): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.045;
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.25);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

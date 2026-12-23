@@ -5,14 +5,18 @@ import {
   Coins,
   Heart,
   Home,
+  ListChecks,
   Lock,
+  LogIn,
   LogOut,
   Magnet,
   Pause,
   Play,
   RotateCcw,
   Settings,
+  Share2,
   Shirt,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -21,16 +25,35 @@ import {
 } from 'lucide-react';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoginPage } from './components/LoginPage';
+import { MissionsModal } from './components/MissionsModal';
+import { ScoreCardModal } from './components/ScoreCardModal';
 import { auth } from './firebase';
 import { AudioSettings, soundEngine } from './game/audio';
-import { CampusRunnerEngine, HudSnapshot } from './game/CampusRunnerEngine';
+import { CampusRunnerEngine, HudSnapshot, RunFinishedSummary } from './game/CampusRunnerEngine';
+import { publishLeaderboardScore } from './game/leaderboard';
 import {
   loadOrCreatePlayerProfile,
   saveRunFinishedToCloud,
   saveSkinStateToCloud,
 } from './game/playerSync';
+import {
+  applyRunToDailyMissions,
+  DailyMissionsState,
+  getPowerUpDuration,
+  getUpgradeCost,
+  loadDailyMissions,
+  loadPowerUpUpgrades,
+  MAX_UPGRADE_LEVEL,
+  PowerUpUpgradeState,
+  saveDailyMissions,
+  savePowerUpUpgrades,
+  UpgradeKind,
+} from './game/progression';
 import { CHARACTER_SKINS, SkinCategory, SkinId } from './game/skins';
+
+type LockerTab = SkinCategory | 'upgrades';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'start',
@@ -49,6 +72,9 @@ const INITIAL_HUD: HudSnapshot = {
   pickupToast: null,
   heldPowerUp: null,
   activePowerUp: null,
+  coinCombo: 0,
+  maxCombo: 0,
+  timeOfDayLabel: 'Golden Hour',
 };
 
 function formatTime(sec: number): string {
@@ -74,16 +100,28 @@ function CampusRunnerApp() {
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => soundEngine.getSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skinsOpen, setSkinsOpen] = useState(false);
-  const [lockerTab, setLockerTab] = useState<SkinCategory>('character');
+  const [lockerTab, setLockerTab] = useState<LockerTab>('character');
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [missionsOpen, setMissionsOpen] = useState(false);
+  const [scoreCardOpen, setScoreCardOpen] = useState(false);
+  const [lastRunSummary, setLastRunSummary] = useState<RunFinishedSummary | null>(null);
+  const [missionsState, setMissionsState] = useState<DailyMissionsState>(() => loadDailyMissions());
+  const [upgradesState, setUpgradesState] = useState<PowerUpUpgradeState>(() => loadPowerUpUpgrades());
   const [contextLost, setContextLost] = useState(false);
   const [activeToast, setActiveToast] = useState<HudSnapshot['pickupToast']>(null);
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [isGuest, setIsGuest] = useState(false);
+  const isGuestRef = useRef(false);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    isGuestRef.current = isGuest;
+  }, [isGuest]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -101,14 +139,33 @@ function CampusRunnerApp() {
     );
     engine.setAuthLocked(true);
     engine.setSyncCallbacks({
-      onRunFinished: ({ bestScore, bankedCoins }) => {
-        const uid = userRef.current?.uid;
-        if (!uid) return;
-        void saveRunFinishedToCloud(uid, bestScore, bankedCoins).catch(
-          (err) => {
-            console.error('Failed to sync finished run:', err);
-          },
-        );
+      onRunFinished: (summary) => {
+        setLastRunSummary(summary);
+        const { state } = applyRunToDailyMissions({
+          runCoins: summary.runCoins,
+          score: summary.score,
+          powerUpsUsed: summary.powerUpsUsed,
+          elapsedSeconds: summary.elapsedSeconds,
+          maxCombo: summary.maxCombo,
+        });
+        setMissionsState(state);
+
+        const activeUser = userRef.current;
+        if (!activeUser) return;
+        void saveRunFinishedToCloud(
+          activeUser.uid,
+          summary.bestScore,
+          summary.bankedCoins,
+        ).catch((err) => {
+          console.error('Failed to sync finished run:', err);
+        });
+        void publishLeaderboardScore(
+          activeUser,
+          summary.bestScore,
+          summary.selectedSkin,
+        ).catch((err) => {
+          console.error('Failed to publish leaderboard score:', err);
+        });
       },
       onSkinChanged: ({ bankedCoins, unlockedSkins, selectedSkin }) => {
         const uid = userRef.current?.uid;
@@ -141,13 +198,16 @@ function CampusRunnerApp() {
       if (!nextUser) {
         setProfileReady(false);
         setLoadingProfile(false);
-        setSkinsOpen(false);
-        engineRef.current?.setSkinPreviewOpen(false);
-        engineRef.current?.goHome();
-        engineRef.current?.setAuthLocked(true);
+        if (!isGuestRef.current) {
+          setSkinsOpen(false);
+          engineRef.current?.setSkinPreviewOpen(false);
+          engineRef.current?.goHome();
+          engineRef.current?.setAuthLocked(true);
+        }
         return;
       }
 
+      setIsGuest(false);
       setLoadingProfile(true);
       setProfileReady(false);
       engineRef.current?.setAuthLocked(true);
@@ -225,7 +285,7 @@ function CampusRunnerApp() {
     setSettingsOpen(false);
   };
 
-  const openSkins = (open: boolean, tab?: SkinCategory) => {
+  const openSkins = (open: boolean, tab?: LockerTab) => {
     if (tab) {
       setLockerTab(tab);
     } else if (open) {
@@ -238,17 +298,22 @@ function CampusRunnerApp() {
 
   const handlePlay = () => {
     setSettingsOpen(false);
+    setLeaderboardOpen(false);
+    setMissionsOpen(false);
+    setScoreCardOpen(false);
     openSkins(false);
     engineRef.current?.startGame();
   };
 
   const handleHome = () => {
     setSettingsOpen(false);
+    setScoreCardOpen(false);
     openSkins(false);
     engineRef.current?.goHome();
   };
 
   const handleOpenSkinsFromGameOver = () => {
+    setScoreCardOpen(false);
     engineRef.current?.goHome();
     openSkins(true, 'character');
   };
@@ -257,9 +322,58 @@ function CampusRunnerApp() {
     engineRef.current?.selectOrUnlockSkin(skinId);
   };
 
-  const handleSignOut = async () => {
+  const handleClaimMission = (missionId: string) => {
+    const target = missionsState.missions.find((m) => m.id === missionId);
+    if (!target || target.claimed || target.progress < target.target) return;
+    const nextState: DailyMissionsState = {
+      ...missionsState,
+      missions: missionsState.missions.map((m) =>
+        m.id === missionId ? { ...m, claimed: true } : m,
+      ),
+    };
+    saveDailyMissions(nextState);
+    setMissionsState(nextState);
+    engineRef.current?.addCoins(target.reward);
+  };
+
+  const handleUpgradePowerUp = (kind: UpgradeKind) => {
+    const currentLv = upgradesState[kind];
+    const cost = getUpgradeCost(currentLv);
+    if (cost === null) return;
+    const ok = engineRef.current?.spendCoins(cost) ?? false;
+    if (!ok) return;
+    const nextState: PowerUpUpgradeState = {
+      ...upgradesState,
+      [kind]: Math.min(MAX_UPGRADE_LEVEL, currentLv + 1),
+    };
+    savePowerUpUpgrades(nextState);
+    setUpgradesState(nextState);
+  };
+
+  const handleGuestPlay = () => {
+    soundEngine.unlock();
+    setProfileError(null);
+    setIsGuest(true);
+    engineRef.current?.setAuthLocked(false);
+  };
+
+  const handleRequestSignIn = () => {
+    setLeaderboardOpen(false);
+    setMissionsOpen(false);
     setSettingsOpen(false);
     openSkins(false);
+    setIsGuest(false);
+    engineRef.current?.goHome();
+    engineRef.current?.setAuthLocked(true);
+  };
+
+  const handleSignOut = async () => {
+    setSettingsOpen(false);
+    setLeaderboardOpen(false);
+    setMissionsOpen(false);
+    setScoreCardOpen(false);
+    openSkins(false);
+    setIsGuest(false);
     engineRef.current?.goHome();
     engineRef.current?.setAuthLocked(true);
     try {
@@ -269,13 +383,16 @@ function CampusRunnerApp() {
     }
   };
 
-  const isAuthenticated = authReady && Boolean(user) && profileReady;
-  const displayName = user?.displayName?.trim() || 'Student Runner';
+  const isAuthenticated = authReady && ((Boolean(user) && profileReady) || isGuest);
+  const displayName = user?.displayName?.trim() || (isGuest ? 'Guest Runner' : 'Student Runner');
   const initials = displayName
     .split(/\s+/)
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('');
+  const unclaimedMissionsCount = missionsState.missions.filter(
+    (m) => !m.claimed && m.progress >= m.target,
+  ).length;
 
   const toastColorClass =
     activeToast?.color === 'gold'
@@ -328,6 +445,7 @@ function CampusRunnerApp() {
         <LoginPage
           loadingProfile={loadingProfile}
           externalError={profileError}
+          onGuestPlay={handleGuestPlay}
         />
       )}
 
@@ -336,8 +454,15 @@ function CampusRunnerApp() {
         <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between px-4 py-4 sm:px-6 sm:py-5">
           {/* Top Left: Score */}
           <div className="pointer-events-auto rounded-xl border border-white/15 bg-slate-950/80 px-4 py-2.5 shadow-lg">
-            <div className="text-[11px] font-semibold tracking-wider text-amber-300">
-              SCORE
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[11px] font-semibold tracking-wider text-amber-300">
+                SCORE
+              </span>
+              {hud.phase === 'playing' && hud.coinCombo >= 2 && (
+                <span className="font-display text-xs font-extrabold tracking-wide text-cyan-300">
+                  COMBO x{hud.coinCombo}
+                </span>
+              )}
             </div>
             <div className="font-score text-2xl sm:text-3xl font-bold leading-none text-white mt-0.5">
               {hud.score.toLocaleString()}
@@ -346,6 +471,12 @@ function CampusRunnerApp() {
               <span>LVL {hud.speedLevel}</span>
               <span aria-hidden="true">·</span>
               <span>{formatTime(hud.elapsedSeconds)}</span>
+              {hud.phase === 'playing' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-sans text-[11px] text-slate-400">{hud.timeOfDayLabel}</span>
+                </>
+              )}
             </div>
             {hud.phase === 'playing' && hud.currentCampus && (
               <div className="mt-1.5 text-xs font-bold tracking-wide text-emerald-300">
@@ -579,6 +710,37 @@ function CampusRunnerApp() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setLeaderboardOpen(true)}
+                aria-label="Global leaderboard"
+                title="Global leaderboard"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+              >
+                <Trophy className="h-5 w-5" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMissionsState(loadDailyMissions());
+                  setMissionsOpen(true);
+                }}
+                aria-label="Daily missions"
+                title="Daily missions"
+                className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-emerald-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+              >
+                <ListChecks className="h-5 w-5" aria-hidden="true" />
+                {unclaimedMissionsCount > 0 && (
+                  <span
+                    aria-label={`${unclaimedMissionsCount} mission reward ready`}
+                    className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950"
+                  >
+                    {unclaimedMissionsCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => openSkins(!skinsOpen)}
                 className={`inline-flex h-11 items-center gap-2 rounded-xl border px-3.5 sm:px-4 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   skinsOpen
@@ -587,19 +749,32 @@ function CampusRunnerApp() {
                 }`}
               >
                 <Users className="h-4 w-4" aria-hidden="true" />
-                <span>{skinsOpen ? 'Close' : 'Characters'}</span>
+                <span className="hidden sm:inline">{skinsOpen ? 'Close' : 'Locker'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleSignOut}
-                aria-label="Sign out"
-                title="Sign out"
-                className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
+              {isGuest ? (
+                <button
+                  type="button"
+                  onClick={handleRequestSignIn}
+                  aria-label="Sign in with Google"
+                  title="Sign in with Google"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <LogIn className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Sign in</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Sign out</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -706,42 +881,60 @@ function CampusRunnerApp() {
                 <div className="flex items-center gap-3">
                   <div>
                     <h2 className="font-display text-lg sm:text-xl font-extrabold text-white">
-                      {lockerTab === 'character' ? 'Campus Runners' : 'Aizer Outfits'}
+                      {lockerTab === 'character'
+                        ? 'Campus Runners'
+                        : lockerTab === 'outfit'
+                          ? 'Aizer Outfits'
+                          : 'Power-Up Upgrades'}
                     </h2>
                     <p className="text-xs text-slate-400">
                       {lockerTab === 'character'
                         ? 'Unlock and run as your favorite character'
-                        : 'Unlock outfits for Aizer using your collected coins'}
+                        : lockerTab === 'outfit'
+                          ? 'Unlock outfits for Aizer using your collected coins'
+                          : 'Spend coins to extend Energy Drink and Coin Magnet durations'}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {/* Tab Switcher */}
                   <div className="inline-flex rounded-xl border border-white/15 bg-slate-900/90 p-1">
                     <button
                       type="button"
                       onClick={() => setLockerTab('character')}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                         lockerTab === 'character'
                           ? 'bg-emerald-500 text-slate-950'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
                       <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                      Characters (5)
+                      Characters
                     </button>
                     <button
                       type="button"
                       onClick={() => setLockerTab('outfit')}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                         lockerTab === 'outfit'
                           ? 'bg-emerald-500 text-slate-950'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
                       <Shirt className="h-3.5 w-3.5" aria-hidden="true" />
-                      Outfits (4)
+                      Outfits
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLockerTab('upgrades')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        lockerTab === 'upgrades'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                      Upgrades
                     </button>
                   </div>
 
@@ -764,98 +957,199 @@ function CampusRunnerApp() {
                 </div>
               </div>
 
-              <div
-                className={`mt-3.5 grid gap-2.5 max-h-[38vh] overflow-y-auto pr-0.5 ${
-                  lockerTab === 'character'
-                    ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
-                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
-                }`}
-              >
-                {CHARACTER_SKINS.filter((s) => s.category === lockerTab).map((skin) => {
-                  const isUnlocked = hud.unlockedSkins.includes(skin.id);
-                  const isEquipped = hud.selectedSkin === skin.id;
-                  const canAfford = hud.bankedCoins >= skin.cost;
+              {lockerTab === 'upgrades' ? (
+                <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[38vh] overflow-y-auto pr-0.5">
+                  {([
+                    {
+                      kind: 'speed' as UpgradeKind,
+                      title: 'Energy Drink Duration',
+                      desc: 'Turbo speed, 2x score & obstacle-smashing shield',
+                      accent: 'text-cyan-300',
+                      bar: 'bg-cyan-400',
+                      icon: <Zap className="h-5 w-5 text-cyan-300 fill-cyan-300" aria-hidden="true" />,
+                    },
+                    {
+                      kind: 'magnet' as UpgradeKind,
+                      title: 'Coin Magnet Duration',
+                      desc: 'Pulls gold coins smoothly from every lane',
+                      accent: 'text-rose-300',
+                      bar: 'bg-rose-400',
+                      icon: <Magnet className="h-5 w-5 text-rose-300" aria-hidden="true" />,
+                    },
+                  ]).map((item) => {
+                    const level = upgradesState[item.kind];
+                    const isMax = level >= MAX_UPGRADE_LEVEL;
+                    const cost = getUpgradeCost(level);
+                    const curDur = getPowerUpDuration(item.kind, level);
+                    const nextDur = isMax ? curDur : getPowerUpDuration(item.kind, level + 1);
+                    const canAfford = cost !== null && hud.bankedCoins >= cost;
 
-                  return (
-                    <div
-                      key={skin.id}
-                      className={`flex flex-col justify-between rounded-xl border p-3 transition-colors ${
-                        isEquipped
-                          ? 'border-emerald-400 bg-emerald-950/40'
-                          : 'border-white/10 bg-slate-900/90'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex h-7 w-7 shrink-0 overflow-hidden rounded-lg border border-white/20">
-                            <span
-                              className="flex-1"
-                              style={{ backgroundColor: skin.swatchPrimary }}
-                            />
-                            <span
-                              className="flex-1"
-                              style={{ backgroundColor: skin.swatchSecondary }}
-                            />
+                    return (
+                      <div
+                        key={item.kind}
+                        className="flex flex-col justify-between rounded-xl border border-white/10 bg-slate-900/90 p-4"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 shrink-0">
+                                {item.icon}
+                              </span>
+                              <div>
+                                <div className="font-display text-sm font-bold text-white leading-tight">
+                                  {item.title}
+                                </div>
+                                <div className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                                  {item.desc}
+                                </div>
+                              </div>
+                            </div>
+                            <span className={`font-score text-xs font-bold shrink-0 ${item.accent}`}>
+                              LV {level}/{MAX_UPGRADE_LEVEL}
+                            </span>
                           </div>
-                          {isEquipped ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
-                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                              Equipped
-                            </span>
-                          ) : !isUnlocked ? (
-                            <span className="inline-flex items-center gap-1 font-score text-xs font-bold text-amber-300">
-                              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-                              {skin.cost}
-                            </span>
-                          ) : (
-                            <span className="text-[11px] font-semibold text-slate-400">
-                              Unlocked
-                            </span>
-                          )}
+
+                          {/* Level pips */}
+                          <div className="mt-3 flex gap-1.5">
+                            {Array.from({ length: MAX_UPGRADE_LEVEL }).map((_, idx) => (
+                              <span
+                                key={idx}
+                                className={`h-2 flex-1 rounded-full ${
+                                  idx < level ? item.bar : 'bg-slate-800'
+                                }`}
+                              />
+                            ))}
+                          </div>
+
+                          <div className="mt-2.5 font-score text-xs text-slate-300">
+                            {isMax
+                              ? `Max Duration · ${curDur.toFixed(1)}s`
+                              : `${curDur.toFixed(1)}s → ${nextDur.toFixed(1)}s`}
+                          </div>
                         </div>
 
-                        <div className="mt-2 flex items-center gap-1.5 font-display text-sm font-bold text-white leading-tight">
-                          <span>{skin.name}</span>
-                          {skin.badge && (
-                            <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
-                              {skin.badge}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
-                          {skin.subtitle}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={!isUnlocked && !canAfford}
-                        onClick={() => handleSkinAction(skin.id)}
-                        className={`mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                          isEquipped
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
-                            : isUnlocked
-                              ? 'bg-slate-800 text-white hover:bg-slate-700 cursor-pointer'
+                        <button
+                          type="button"
+                          disabled={isMax || !canAfford}
+                          onClick={() => handleUpgradePowerUp(item.kind)}
+                          className={`mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                            isMax
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
                               : canAfford
                                 ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
                                 : 'bg-slate-800/60 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {isMax ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              Maxed Out
+                            </>
+                          ) : (
+                            <>
+                              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                              Upgrade · {cost}
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  className={`mt-3.5 grid gap-2.5 max-h-[38vh] overflow-y-auto pr-0.5 ${
+                    lockerTab === 'character'
+                      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+                      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                  }`}
+                >
+                  {CHARACTER_SKINS.filter((s) => s.category === lockerTab).map((skin) => {
+                    const isUnlocked = hud.unlockedSkins.includes(skin.id);
+                    const isEquipped = hud.selectedSkin === skin.id;
+                    const canAfford = hud.bankedCoins >= skin.cost;
+
+                    return (
+                      <div
+                        key={skin.id}
+                        className={`flex flex-col justify-between rounded-xl border p-3 transition-colors ${
+                          isEquipped
+                            ? 'border-emerald-400 bg-emerald-950/40'
+                            : 'border-white/10 bg-slate-900/90'
                         }`}
                       >
-                        {isEquipped ? (
-                          'Selected'
-                        ) : isUnlocked ? (
-                          'Select'
-                        ) : (
-                          <>
-                            <Lock className="h-3 w-3" aria-hidden="true" />
-                            Unlock · {skin.cost}
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex h-7 w-7 shrink-0 overflow-hidden rounded-lg border border-white/20">
+                              <span
+                                className="flex-1"
+                                style={{ backgroundColor: skin.swatchPrimary }}
+                              />
+                              <span
+                                className="flex-1"
+                                style={{ backgroundColor: skin.swatchSecondary }}
+                              />
+                            </div>
+                            {isEquipped ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                Equipped
+                              </span>
+                            ) : !isUnlocked ? (
+                              <span className="inline-flex items-center gap-1 font-score text-xs font-bold text-amber-300">
+                                <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                                {skin.cost}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-slate-400">
+                                Unlocked
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-2 flex items-center gap-1.5 font-display text-sm font-bold text-white leading-tight">
+                            <span>{skin.name}</span>
+                            {skin.badge && (
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
+                                {skin.badge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
+                            {skin.subtitle}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!isUnlocked && !canAfford}
+                          onClick={() => handleSkinAction(skin.id)}
+                          className={`mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                            isEquipped
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
+                              : isUnlocked
+                                ? 'bg-slate-800 text-white hover:bg-slate-700 cursor-pointer'
+                                : canAfford
+                                  ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
+                                  : 'bg-slate-800/60 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {isEquipped ? (
+                            'Selected'
+                          ) : isUnlocked ? (
+                            'Select'
+                          ) : (
+                            <>
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                              Unlock · {skin.cost}
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           )}
         </main>
@@ -903,7 +1197,7 @@ function CampusRunnerApp() {
               <button
                 type="button"
                 onClick={handleHome}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-4 py-3.5 font-display text-sm font-bold text-white hover:bg-slate-800 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-3.5 font-display text-sm font-bold text-white hover:bg-slate-800 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
               >
                 <Home className="h-4 w-4" aria-hidden="true" />
                 HOME
@@ -911,7 +1205,7 @@ function CampusRunnerApp() {
               <button
                 type="button"
                 onClick={handleOpenSkinsFromGameOver}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-slate-900 px-4 py-3.5 font-display text-sm font-bold text-amber-300 hover:bg-slate-800 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-slate-900 px-3 py-3.5 font-display text-sm font-bold text-amber-300 hover:bg-slate-800 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
               >
                 <Users className="h-4 w-4" aria-hidden="true" />
                 CHARS
@@ -919,12 +1213,23 @@ function CampusRunnerApp() {
               <button
                 type="button"
                 onClick={handlePlay}
-                className="flex-[1.3] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-3.5 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                className="flex-[1.3] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-3.5 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
                 RETRY
               </button>
             </div>
+
+            {lastRunSummary && (
+              <button
+                type="button"
+                onClick={() => setScoreCardOpen(true)}
+                className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-4 py-2.5 font-display text-xs font-extrabold text-cyan-200 hover:bg-cyan-500/20 transition-colors cursor-pointer"
+              >
+                <Share2 className="h-4 w-4" aria-hidden="true" />
+                Share Score Card
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -940,6 +1245,34 @@ function CampusRunnerApp() {
           onClose={handleCloseAudioModal}
           onRestart={hud.phase === 'playing' && hud.paused ? handlePlay : undefined}
           onHome={hud.phase === 'playing' && hud.paused ? handleHome : undefined}
+        />
+      )}
+
+      {/* GLOBAL LEADERBOARD MODAL */}
+      {isAuthenticated && leaderboardOpen && (
+        <LeaderboardModal
+          currentUid={user?.uid ?? null}
+          isGuest={isGuest}
+          onSignInPrompt={handleRequestSignIn}
+          onClose={() => setLeaderboardOpen(false)}
+        />
+      )}
+
+      {/* DAILY MISSIONS MODAL */}
+      {isAuthenticated && missionsOpen && (
+        <MissionsModal
+          state={missionsState}
+          onClaim={handleClaimMission}
+          onClose={() => setMissionsOpen(false)}
+        />
+      )}
+
+      {/* SHAREABLE SCORE CARD MODAL */}
+      {isAuthenticated && scoreCardOpen && lastRunSummary && (
+        <ScoreCardModal
+          summary={lastRunSummary}
+          playerName={displayName}
+          onClose={() => setScoreCardOpen(false)}
         />
       )}
     </div>

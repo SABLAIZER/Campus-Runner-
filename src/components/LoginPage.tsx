@@ -7,6 +7,7 @@ import { soundEngine } from '../game/audio';
 interface LoginPageProps {
   loadingProfile: boolean;
   externalError: string | null;
+  onGuestPlay: () => void;
 }
 
 interface LampTheme {
@@ -117,7 +118,7 @@ function GoogleMark() {
 const MAX_PULL = 52;
 const PULL_TRIGGER = 22;
 
-export function LoginPage({ loadingProfile, externalError }: LoginPageProps) {
+export function LoginPage({ loadingProfile, externalError, onGuestPlay }: LoginPageProps) {
   // -1 = lamp OFF (dark room), 0..4 = active color index
   const [lampIndex, setLampIndex] = useState<number>(-1);
   const [pullOffset, setPullOffset] = useState<number>(0);
@@ -705,13 +706,22 @@ export function LoginPage({ loadingProfile, externalError }: LoginPageProps) {
               </span>
             </button>
 
+            <button
+              type="button"
+              onClick={onGuestPlay}
+              disabled={busy || !isOn}
+              className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-5 py-3 text-sm font-bold text-slate-200 hover:bg-white/10 hover:text-white active:scale-[0.985] disabled:opacity-50 transition-all duration-200 cursor-pointer whitespace-nowrap"
+            >
+              Play as Guest
+            </button>
+
             <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
               <ShieldCheck
                 className="h-3.5 w-3.5 shrink-0 transition-colors duration-300"
                 style={{ color: theme?.accent ?? '#34d399' }}
                 aria-hidden="true"
               />
-              <span>Synced safely to your account</span>
+              <span>Google syncs scores globally · Guests play locally</span>
             </div>
           </div>
         </div>

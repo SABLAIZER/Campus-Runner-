@@ -68,6 +68,54 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Non-PII public high-score row displayed on the global campus runner leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown on the leaderboard.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL.",
+          "maxLength": 300,
+          "pattern": "^(|https://.*)$"
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Player's all-time highest score."
+        },
+        "selectedSkin": {
+          "type": "string",
+          "description": "Equipped character or outfit ID.",
+          "enum": ["default", "lab_coat", "sports_kit", "engineering", "kente_grad", "ama", "kwame", "efua", "kofi"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last high-score submission."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "bestScore",
+        "selectedSkin",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -76,6 +124,12 @@
         "$ref": "#/entities/PlayerProfile"
       },
       "description": "Owner-only player progress and skin inventory documents keyed by Firebase Auth UID."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public non-PII high-score leaderboard entries writable only by the verified owner."
     }
   }
 }

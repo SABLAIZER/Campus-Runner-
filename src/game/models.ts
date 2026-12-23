@@ -1670,22 +1670,29 @@ export function createTrotroObstacle(textures: TextureBundle): THREE.Group {
   const hubGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.28, 10);
   hubGeo.rotateZ(Math.PI / 2);
 
+  const wheels: THREE.Mesh[] = [];
   for (const wx of [-0.99, 0.99]) {
     for (const wz of [-1.45, 1.45]) {
       const tire = new THREE.Mesh(tireGeo, rubberMat);
       tire.position.set(wx, 0.36, wz);
       tire.castShadow = true;
       group.add(tire);
+      wheels.push(tire);
 
       const rim = new THREE.Mesh(rimGeo, chromeMat);
       rim.position.set(wx, 0.36, wz);
       group.add(rim);
+      wheels.push(rim);
 
       const hub = new THREE.Mesh(hubGeo, darkMetalMat);
       hub.position.set(wx, 0.36, wz);
       group.add(hub);
     }
   }
+
+  group.userData.wheels = wheels;
+  group.userData.headlightMat = headlightMat;
+  group.userData.blinkerMat = blinkerMat;
 
   const shadow = createContactShadow(textures, 2.65, 5.1);
   group.add(shadow);
@@ -2565,6 +2572,7 @@ export function createStreetLamp(): THREE.Group {
   diffuser.position.set(1.25, 5.83, 0);
   group.add(diffuser);
 
+  group.userData.bulbMat = bulbMat;
   return group;
 }
 

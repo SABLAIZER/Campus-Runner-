@@ -24,6 +24,7 @@ import {
   createTrotroObstacle,
   createWoodenBarrierObstacle,
 } from './models';
+import { getPowerUpDuration } from './progression';
 import {
   CHARACTER_SKINS,
   loadSkinSaveState,
@@ -43,6 +44,18 @@ export type ObstacleKind = 'trotro' | 'wooden_barrier' | 'pothole' | 'low_barrie
 export type PowerUpKind = 'speed' | 'magnet';
 export type CollectibleKind = 'coin' | 'past_questions' | 'pure_water' | 'energy_drink' | 'coin_magnet';
 
+export interface RunFinishedSummary {
+  bestScore: number;
+  bankedCoins: number;
+  score: number;
+  runCoins: number;
+  powerUpsUsed: number;
+  elapsedSeconds: number;
+  maxCombo: number;
+  campusReached: string | null;
+  selectedSkin: SkinId;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   paused: boolean;
@@ -60,6 +73,9 @@ export interface HudSnapshot {
   pickupToast: { id: number; text: string; color: 'gold' | 'green' | 'blue' | 'red' } | null;
   heldPowerUp: PowerUpKind | null;
   activePowerUp: { kind: PowerUpKind; remaining: number; duration: number } | null;
+  coinCombo: number;
+  maxCombo: number;
+  timeOfDayLabel: string;
 }
 
 interface ActiveObstacle {
@@ -68,6 +84,9 @@ interface ActiveObstacle {
   z: number;
   mesh: THREE.Group;
   hit: boolean;
+  moving: boolean;
+  extraSpeed: number;
+  honked: boolean;
 }
 
 interface ActiveCollectible {
@@ -117,12 +136,14 @@ const GRAVITY = -36;
 const JUMP_VELOCITY = 13.8;
 const SLIDE_DURATION = 0.68;
 const BEST_SCORE_KEY = 'campus_runner_best_score_v1';
-const SPEED_BOOST_DURATION = 7.0;
 const SPEED_BOOST_EXTRA = 12.0;
-const COIN_MAGNET_DURATION = 10.0;
 const COIN_MAGNET_RANGE = 20.0;
 const DOUBLE_TAP_MS = 340;
 const TAP_MAX_MOVE = 18;
+const DAY_CYCLE_DURATION = 96;
+const COMBO_DECAY_SECONDS = 1.65;
+const MAX_COIN_COMBO = 5;
+const MOVING_TROTRO_EXTRA_SPEED = 10.5;
 
 const CAMPUS_ZONES: {
   name: string;
@@ -189,6 +210,8 @@ const CAMPUS_ZONES: {
 // Pre-allocated math helpers (zero GC in render loop)
 const _camTarget = new THREE.Vector3();
 const _lookTarget = new THREE.Vector3();
+const _tmpColorA = new THREE.Color();
+const _tmpColorB = new THREE.Color();
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -216,7 +239,22 @@ export class CampusRunnerEngine {
   private camera: THREE.PerspectiveCamera;
   private textures: TextureBundle;
   private envRenderTarget: THREE.WebGLRenderTarget;
-  private skyUniforms: { uTime: { value: number } };
+  private skyUniforms: {
+    uTime: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uZenith: { value: THREE.Color };
+    uMidSky: { value: THREE.Color };
+    uHorizon: { value: THREE.Color };
+    uGroundHaze: { value: THREE.Color };
+    uSunColor: { value: THREE.Color };
+    uNightMix: { value: number };
+  };
+  private hemiLight!: THREE.HemisphereLight;
+  private sunLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
+  private fogRef!: THREE.Fog;
+  private bgColorRef!: THREE.Color;
+  private streetLampBulbMats: THREE.MeshStandardMaterial[] = [];
   private dustPoints: THREE.Points;
 
   private player: CharacterRig;
@@ -260,7 +298,7 @@ export class CampusRunnerEngine {
   private currentCampus: string | null = null;
   private currentZoneIndex: number | null = null;
   private authLocked = true;
-  private onRunFinishedCallback?: (data: { bestScore: number; bankedCoins: number }) => void;
+  private onRunFinishedCallback?: (data: RunFinishedSummary) => void;
   private onSkinChangedCallback?: (data: {
     bankedCoins: number;
     unlockedSkins: SkinId[];
@@ -285,7 +323,7 @@ export class CampusRunnerEngine {
   private wavesSinceWater = 0;
   private wavesSincePowerUp = 1;
 
-  // Power-Ups
+  // Power-Ups, Combo, Juice & Day-Night Cycle
   private heldPowerUp: PowerUpKind | null = null;
   private activePowerUp: PowerUpKind | null = null;
   private activePowerUpTimer = 0;
@@ -293,6 +331,13 @@ export class CampusRunnerEngine {
   private speedTrailTimer = 0;
   private speedAuraRing!: THREE.Mesh;
   private magnetAuraRing!: THREE.Mesh;
+  private powerUpsUsed = 0;
+  private coinCombo = 0;
+  private coinComboTimer = 0;
+  private maxCombo = 0;
+  private hitStopTimer = 0;
+  private dayCycleTime = 0;
+  private timeOfDayLabel = 'Golden Hour';
 
   // HUD throttling
   private bannerTimer = 0;
@@ -362,25 +407,32 @@ export class CampusRunnerEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    const horizonColor = new THREE.Color(0xf0caa0);
-    this.scene.background = horizonColor;
-    this.scene.fog = new THREE.Fog(0xf0caa0, 44, 134);
+    this.bgColorRef = new THREE.Color(0xf0caa0);
+    this.scene.background = this.bgColorRef;
+    this.fogRef = new THREE.Fog(0xf0caa0, 44, 134);
+    this.scene.fog = this.fogRef;
 
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 220);
     this.camera.position.set(0, 4.4, 7.6);
 
-    // Golden-Hour Sky Dome with sun scattering & soft drifting tropical clouds
-    this.skyUniforms = { uTime: { value: 0 } };
+    // Dynamic Day-Sunset-Night Sky Dome with sun/moon scattering, stars & drifting clouds
+    this.skyUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.45, 0.36, -0.82).normalize() },
+      uZenith: { value: new THREE.Color(0.18, 0.44, 0.78) },
+      uMidSky: { value: new THREE.Color(0.46, 0.70, 0.88) },
+      uHorizon: { value: new THREE.Color(0.95, 0.79, 0.62) },
+      uGroundHaze: { value: new THREE.Color(0.76, 0.60, 0.46) },
+      uSunColor: { value: new THREE.Color(1.0, 0.84, 0.56) },
+      uNightMix: { value: 0.0 },
+    };
     const skyGeo = new THREE.SphereGeometry(175, 32, 20);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: {
-        uTime: this.skyUniforms.uTime,
-        uSunDir: { value: new THREE.Vector3(0.45, 0.36, -0.82).normalize() },
-      },
+      uniforms: this.skyUniforms,
       vertexShader: /* glsl */ `
         varying vec3 vWorldDir;
         void main() {
@@ -392,6 +444,12 @@ export class CampusRunnerEngine {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uSunDir;
+        uniform vec3 uZenith;
+        uniform vec3 uMidSky;
+        uniform vec3 uHorizon;
+        uniform vec3 uGroundHaze;
+        uniform vec3 uSunColor;
+        uniform float uNightMix;
         varying vec3 vWorldDir;
 
         float hash(vec2 p) {
@@ -422,22 +480,27 @@ export class CampusRunnerEngine {
           vec3 dir = normalize(vWorldDir);
           float h = clamp(dir.y, 0.0, 1.0);
 
-          // Rich tropical golden-hour gradient
-          vec3 zenith = vec3(0.18, 0.44, 0.78);
-          vec3 midSky = vec3(0.46, 0.70, 0.88);
-          vec3 horizon = vec3(0.95, 0.79, 0.62);
-          vec3 groundHaze = vec3(0.76, 0.60, 0.46);
-
-          vec3 col = mix(horizon, midSky, pow(h, 0.45));
-          col = mix(col, zenith, pow(h, 1.15));
+          vec3 col = mix(uHorizon, uMidSky, pow(h, 0.45));
+          col = mix(col, uZenith, pow(h, 1.15));
           if (dir.y < 0.0) {
-            col = mix(horizon, groundHaze, clamp(-dir.y * 4.0, 0.0, 1.0));
+            col = mix(uHorizon, uGroundHaze, clamp(-dir.y * 4.0, 0.0, 1.0));
           }
 
-          // Sun disc & warm Mie glow halo
+          // Twinkling stars at dusk & night
+          if (uNightMix > 0.15 && dir.y > 0.06) {
+            vec2 starGrid = floor((dir.xz / (dir.y + 0.35)) * 46.0);
+            float s = hash(starGrid);
+            if (s > 0.985) {
+              float twinkle = 0.55 + 0.45 * sin(uTime * (2.0 + s * 6.0) + s * 40.0);
+              float starAlpha = smoothstep(0.06, 0.32, dir.y) * smoothstep(0.15, 0.78, uNightMix);
+              col += vec3(0.95, 0.97, 1.0) * twinkle * starAlpha * 0.95;
+            }
+          }
+
+          // Sun or moon disc & atmospheric glow halo
           float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          col += vec3(1.0, 0.76, 0.44) * pow(sunDot, 12.0) * 0.48;
-          col += vec3(1.0, 0.92, 0.72) * pow(sunDot, 180.0) * 1.15;
+          col += uSunColor * pow(sunDot, 12.0) * (0.48 - uNightMix * 0.22);
+          col += mix(uSunColor, vec3(1.0, 0.98, 0.92), 0.55) * pow(sunDot, 180.0) * (1.15 - uNightMix * 0.35);
 
           // Layered drifting clouds above horizon
           if (dir.y > 0.02) {
@@ -445,8 +508,10 @@ export class CampusRunnerEngine {
             cloudUv += vec2(uTime * 0.012, -uTime * 0.008);
             float c = fbm(cloudUv);
             float mask = smoothstep(0.48, 0.76, c) * smoothstep(0.02, 0.24, dir.y);
-            vec3 cloudCol = mix(vec3(0.96, 0.87, 0.78), vec3(1.0, 0.97, 0.91), pow(sunDot, 3.0) * 0.65 + 0.35);
-            col = mix(col, cloudCol, mask * 0.68);
+            vec3 dayCloud = mix(uHorizon * 1.08, vec3(1.0, 0.97, 0.91), pow(sunDot, 3.0) * 0.65 + 0.35);
+            vec3 nightCloud = mix(vec3(0.08, 0.12, 0.22), vec3(0.22, 0.28, 0.44), pow(sunDot, 3.0) * 0.6 + 0.2);
+            vec3 cloudCol = mix(dayCloud, nightCloud, uNightMix);
+            col = mix(col, cloudCol, mask * (0.68 - uNightMix * 0.28));
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -516,29 +581,29 @@ export class CampusRunnerEngine {
     this.dustPoints = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustPoints);
 
-    // Warm golden-hour sunlight rig paired with cool sky hemisphere fill
-    const hemi = new THREE.HemisphereLight(0xaad2f5, 0x8a5d3b, 1.05);
-    this.scene.add(hemi);
+    // Dynamic sunlight rig paired with cool sky hemisphere fill
+    this.hemiLight = new THREE.HemisphereLight(0xaad2f5, 0x8a5d3b, 1.05);
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xffe4b3, 2.25);
-    sun.position.set(18, 17, -14);
-    sun.castShadow = !this.isSoftwareGl;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
-    sun.shadow.radius = 3.2;
-    sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 92;
-    sun.shadow.camera.left = -18;
-    sun.shadow.camera.right = 18;
-    sun.shadow.camera.top = 24;
-    sun.shadow.camera.bottom = -28;
-    sun.shadow.bias = -0.0003;
-    sun.shadow.normalBias = 0.028;
-    this.scene.add(sun);
+    this.sunLight = new THREE.DirectionalLight(0xffe4b3, 2.25);
+    this.sunLight.position.set(18, 17, -14);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.width = 2048;
+    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.radius = 3.2;
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 92;
+    this.sunLight.shadow.camera.left = -18;
+    this.sunLight.shadow.camera.right = 18;
+    this.sunLight.shadow.camera.top = 24;
+    this.sunLight.shadow.camera.bottom = -28;
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.normalBias = 0.028;
+    this.scene.add(this.sunLight);
 
-    const rim = new THREE.DirectionalLight(0xffcf86, 0.85);
-    rim.position.set(-14, 10, -22);
-    this.scene.add(rim);
+    this.rimLight = new THREE.DirectionalLight(0xffcf86, 0.85);
+    this.rimLight.position.set(-14, 10, -22);
+    this.scene.add(this.rimLight);
 
     const frontFill = new THREE.DirectionalLight(0xdbeafe, 0.58);
     frontFill.position.set(-6, 9, 14);
@@ -726,6 +791,9 @@ export class CampusRunnerEngine {
         const lamp = createStreetLamp();
         lamp.position.set(side * 5.05, 0.14, -1.5 + side * 4.5);
         lamp.rotation.y = side === -1 ? 0 : Math.PI;
+        if (lamp.userData.bulbMat instanceof THREE.MeshStandardMaterial) {
+          this.streetLampBulbMats.push(lamp.userData.bulbMat);
+        }
         chunkGroup.add(lamp);
 
         const shrub = createRoadsideShrub(this.textures);
@@ -812,7 +880,7 @@ export class CampusRunnerEngine {
   }
 
   public setSyncCallbacks(callbacks: {
-    onRunFinished?: (data: { bestScore: number; bankedCoins: number }) => void;
+    onRunFinished?: (data: RunFinishedSummary) => void;
     onSkinChanged?: (data: {
       bankedCoins: number;
       unlockedSkins: SkinId[];
@@ -821,6 +889,46 @@ export class CampusRunnerEngine {
   }): void {
     this.onRunFinishedCallback = callbacks.onRunFinished;
     this.onSkinChangedCallback = callbacks.onSkinChanged;
+  }
+
+  public addCoins(amount: number): void {
+    const safe = Math.max(0, Math.floor(amount));
+    if (safe <= 0) return;
+    this.bankedCoins += safe;
+    saveSkinSaveState({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+    this.onSkinChangedCallback?.({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+    soundEngine.unlock();
+    soundEngine.playMissionClaim();
+    this.spawnBurst(this.playerX, this.playerY + 1.1, 0, 'gold', 14);
+    this.pushHud(true);
+  }
+
+  public spendCoins(amount: number): boolean {
+    const safe = Math.max(0, Math.floor(amount));
+    if (safe <= 0 || this.bankedCoins < safe) return false;
+    this.bankedCoins -= safe;
+    saveSkinSaveState({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+    this.onSkinChangedCallback?.({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+    soundEngine.unlock();
+    soundEngine.playUnlock();
+    this.pushHud(true);
+    return true;
   }
 
   public hydrateProgress(progress: {
@@ -1001,6 +1109,13 @@ export class CampusRunnerEngine {
     this.speedTrailTimer = 0;
     this.speedAuraRing.visible = false;
     this.magnetAuraRing.visible = false;
+    this.powerUpsUsed = 0;
+    this.coinCombo = 0;
+    this.coinComboTimer = 0;
+    this.maxCombo = 0;
+    this.hitStopTimer = 0;
+    this.dayCycleTime = 0;
+    this.updateDayNightCycle(0);
     this.lastTapTime = 0;
     this.eventBanner = null;
     this.bannerTimer = 0;
@@ -1099,9 +1214,10 @@ export class CampusRunnerEngine {
     const kind = this.heldPowerUp;
     this.heldPowerUp = null;
     this.activePowerUp = kind;
-    this.activePowerUpDuration = kind === 'speed' ? SPEED_BOOST_DURATION : COIN_MAGNET_DURATION;
+    this.activePowerUpDuration = getPowerUpDuration(kind);
     this.activePowerUpTimer = this.activePowerUpDuration;
     this.speedTrailTimer = 0;
+    this.powerUpsUsed += 1;
 
     soundEngine.unlock();
     soundEngine.playPowerUpActivate(kind);
@@ -1268,10 +1384,20 @@ export class CampusRunnerEngine {
 
   private createObstacle(kind: ObstacleKind, lane: number, z: number): void {
     let mesh: THREE.Group;
+    let moving = false;
+    let extraSpeed = 0;
     switch (kind) {
-      case 'trotro':
+      case 'trotro': {
         mesh = createTrotroObstacle(this.textures);
+        const alreadyMovingNearby = this.obstacles.some((o) => o.moving && o.z < -45);
+        if (this.elapsedSeconds >= 8 && !alreadyMovingNearby && Math.random() < 0.45) {
+          moving = true;
+          extraSpeed = MOVING_TROTRO_EXTRA_SPEED;
+          const headlightMat = mesh.userData.headlightMat as THREE.MeshStandardMaterial | undefined;
+          if (headlightMat) headlightMat.emissiveIntensity = 2.4;
+        }
         break;
+      }
       case 'wooden_barrier':
         mesh = createWoodenBarrierObstacle(this.textures);
         break;
@@ -1284,7 +1410,7 @@ export class CampusRunnerEngine {
     }
     mesh.position.set(LANE_X[lane], 0, z);
     this.scene.add(mesh);
-    this.obstacles.push({ kind, lane, z, mesh, hit: false });
+    this.obstacles.push({ kind, lane, z, mesh, hit: false, moving, extraSpeed, honked: false });
   }
 
   private spawnCoinLine(lane: number, startZ: number, count: number, spacing: number): void {
@@ -1482,7 +1608,36 @@ export class CampusRunnerEngine {
     if (this.paused) {
       return;
     }
+
+    // Brief arcade hit-stop freeze for crisp collision/smash feel
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      if (this.shakeTimer > 0) {
+        this.shakeTimer -= dt;
+        const mag = this.shakeTimer * 0.9;
+        _camTarget.set(
+          this.playerX * 0.72 + (Math.random() - 0.5) * mag,
+          4.35 + this.playerY * 0.45 + (Math.random() - 0.5) * mag,
+          7.6,
+        );
+        this.camera.position.lerp(_camTarget, 0.6);
+      }
+      return;
+    }
+
     this.elapsedSeconds += dt;
+    this.dayCycleTime = (this.dayCycleTime + dt) % DAY_CYCLE_DURATION;
+    this.updateDayNightCycle(this.dayCycleTime);
+
+    // Coin combo decay timer
+    if (this.coinCombo > 0) {
+      this.coinComboTimer -= dt;
+      if (this.coinComboTimer <= 0) {
+        this.coinCombo = 0;
+        this.coinComboTimer = 0;
+        this.pushHud(true);
+      }
+    }
 
     // Speed increases & enter new campus every 30 seconds!
     const newLevel = 1 + Math.floor(this.elapsedSeconds / 30);
@@ -1700,8 +1855,27 @@ export class CampusRunnerEngine {
 
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const obs = this.obstacles[i];
-      obs.z += moveZ;
+      const obsMoveZ = obs.moving ? (effectiveSpeed + obs.extraSpeed) * dt : moveZ;
+      obs.z += obsMoveZ;
       obs.mesh.position.z = obs.z;
+
+      if (obs.moving && !obs.hit) {
+        const wheels = obs.mesh.userData.wheels as THREE.Object3D[] | undefined;
+        if (wheels) {
+          for (const w of wheels) {
+            w.rotation.x += obsMoveZ * 1.9;
+          }
+        }
+        const blinkerMat = obs.mesh.userData.blinkerMat as THREE.MeshStandardMaterial | undefined;
+        if (blinkerMat) {
+          const blinkOn = Math.sin(timeSec * 14) > 0;
+          blinkerMat.emissiveIntensity = blinkOn ? 2.6 : 0.15;
+        }
+        if (!obs.honked && obs.z >= -48 && obs.z < -10) {
+          obs.honked = true;
+          soundEngine.playTrotroHorn();
+        }
+      }
 
       if (!obs.hit && this.invulnTimer <= 0) {
         const halfDepth = obs.kind === 'trotro' ? 2.15 : obs.kind === 'pothole' ? 0.62 : 0.42;
@@ -1725,7 +1899,8 @@ export class CampusRunnerEngine {
               if (isSpeedBoost) {
                 // Smash harmlessly past obstacles during Speed Boost!
                 this.score += 15;
-                this.shakeTimer = 0.14;
+                this.shakeTimer = 0.16;
+                this.hitStopTimer = 0.032;
                 this.spawnBurst(LANE_X[obs.lane], 1.1, obs.z, 'blue', 12);
                 obs.mesh.visible = false;
               } else {
@@ -1820,6 +1995,9 @@ export class CampusRunnerEngine {
   private handleObstacleHit(): void {
     this.hearts = Math.max(0, this.hearts - 1);
     this.shakeTimer = 0.38;
+    this.hitStopTimer = 0.055;
+    this.coinCombo = 0;
+    this.coinComboTimer = 0;
     soundEngine.playHit();
     this.spawnBurst(this.playerX, this.playerY + 0.9, 0, 'red', 14);
 
@@ -1840,6 +2018,13 @@ export class CampusRunnerEngine {
       this.onRunFinishedCallback?.({
         bestScore: this.bestScore,
         bankedCoins: this.bankedCoins,
+        score: this.score,
+        runCoins: this.coins,
+        powerUpsUsed: this.powerUpsUsed,
+        elapsedSeconds: Math.floor(this.elapsedSeconds),
+        maxCombo: this.maxCombo,
+        campusReached: this.currentCampus,
+        selectedSkin: this.selectedSkin,
       });
       this.pushHud(true);
     } else {
@@ -1855,15 +2040,28 @@ export class CampusRunnerEngine {
     if (col.kind === 'coin') {
       this.coins += 1;
       this.bankedCoins += 1;
-      this.score += 10;
+      if (this.coinComboTimer > 0) {
+        this.coinCombo = Math.min(MAX_COIN_COMBO, this.coinCombo + 1);
+      } else {
+        this.coinCombo = 1;
+      }
+      this.coinComboTimer = COMBO_DECAY_SECONDS;
+      if (this.coinCombo > this.maxCombo) this.maxCombo = this.coinCombo;
+      const coinPts = 10 * this.coinCombo;
+      this.score += coinPts;
       saveSkinSaveState({
         bankedCoins: this.bankedCoins,
         unlockedSkins: this.unlockedSkins,
         selectedSkin: this.selectedSkin,
       });
-      soundEngine.playCoin();
-      this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'gold', 8);
-      this.triggerToast('+10', 'gold');
+      if (this.coinCombo >= 2) {
+        soundEngine.playComboPop(this.coinCombo);
+        this.triggerToast(`+${coinPts} · x${this.coinCombo}`, 'gold');
+      } else {
+        soundEngine.playCoin();
+        this.triggerToast('+10', 'gold');
+      }
+      this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'gold', this.coinCombo >= 3 ? 12 : 8);
     } else if (col.kind === 'past_questions') {
       this.score += 50;
       soundEngine.playPastQuestions();
@@ -2035,6 +2233,128 @@ export class CampusRunnerEngine {
     }
   }
 
+  private updateDayNightCycle(cycleSec: number): void {
+    // 4 keyframes looping across DAY_CYCLE_DURATION (96s):
+    // 0: Golden Hour -> 1: Sunset -> 2: Starlit Night -> 3: Crisp Morning
+    const keyframes = [
+      {
+        label: 'Golden Hour',
+        zenith: 0x2e70c7,
+        mid: 0x75b2e0,
+        horizon: 0xf2c99e,
+        ground: 0xc29975,
+        sunColor: 0xffd68f,
+        hemiSky: 0xaad2f5,
+        hemiGround: 0x8a5d3b,
+        hemiInt: 1.05,
+        sunInt: 2.25,
+        rimInt: 0.85,
+        nightMix: 0.0,
+        lampGlow: 0.35,
+        sunPos: [18, 17, -14],
+        exposure: 1.08,
+      },
+      {
+        label: 'Sunset',
+        zenith: 0x1e2c5c,
+        mid: 0x8f4562,
+        horizon: 0xf58c58,
+        ground: 0x6e3a32,
+        sunColor: 0xff8a47,
+        hemiSky: 0xd9807a,
+        hemiGround: 0x4f322c,
+        hemiInt: 0.82,
+        sunInt: 1.85,
+        rimInt: 1.05,
+        nightMix: 0.32,
+        lampGlow: 1.35,
+        sunPos: [20, 6.5, -18],
+        exposure: 1.02,
+      },
+      {
+        label: 'Night',
+        zenith: 0x070e1f,
+        mid: 0x112040,
+        horizon: 0x1f3159,
+        ground: 0x0f172a,
+        sunColor: 0xcbd5f5,
+        hemiSky: 0x3b5998,
+        hemiGround: 0x1b2436,
+        hemiInt: 0.62,
+        sunInt: 0.95,
+        rimInt: 0.55,
+        nightMix: 1.0,
+        lampGlow: 2.5,
+        sunPos: [-16, 15, -16],
+        exposure: 0.96,
+      },
+      {
+        label: 'Morning',
+        zenith: 0x1e5cb3,
+        mid: 0x60a5fa,
+        horizon: 0xdbeafe,
+        ground: 0x93a8b8,
+        sunColor: 0xfff3d1,
+        hemiSky: 0xcbeafe,
+        hemiGround: 0x7c6f5e,
+        hemiInt: 1.12,
+        sunInt: 2.15,
+        rimInt: 0.72,
+        nightMix: 0.0,
+        lampGlow: 0.25,
+        sunPos: [-18, 16, -12],
+        exposure: 1.06,
+      },
+    ];
+
+    const u = ((cycleSec % DAY_CYCLE_DURATION) / DAY_CYCLE_DURATION) * keyframes.length;
+    const i0 = Math.floor(u) % keyframes.length;
+    const i1 = (i0 + 1) % keyframes.length;
+    const t = u - Math.floor(u);
+    const s = t * t * (3 - 2 * t);
+    const a = keyframes[i0];
+    const b = keyframes[i1];
+
+    const lerpHex = (target: THREE.Color, c0: number, c1: number) => {
+      _tmpColorA.setHex(c0);
+      _tmpColorB.setHex(c1);
+      target.copy(_tmpColorA).lerp(_tmpColorB, s);
+    };
+
+    lerpHex(this.skyUniforms.uZenith.value, a.zenith, b.zenith);
+    lerpHex(this.skyUniforms.uMidSky.value, a.mid, b.mid);
+    lerpHex(this.skyUniforms.uHorizon.value, a.horizon, b.horizon);
+    lerpHex(this.skyUniforms.uGroundHaze.value, a.ground, b.ground);
+    lerpHex(this.skyUniforms.uSunColor.value, a.sunColor, b.sunColor);
+
+    this.bgColorRef.copy(this.skyUniforms.uHorizon.value);
+    this.fogRef.color.copy(this.skyUniforms.uHorizon.value);
+
+    lerpHex(this.hemiLight.color, a.hemiSky, b.hemiSky);
+    lerpHex(this.hemiLight.groundColor, a.hemiGround, b.hemiGround);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(a.hemiInt, b.hemiInt, s);
+
+    lerpHex(this.sunLight.color, a.sunColor, b.sunColor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunInt, b.sunInt, s);
+    this.sunLight.position.set(
+      THREE.MathUtils.lerp(a.sunPos[0], b.sunPos[0], s),
+      THREE.MathUtils.lerp(a.sunPos[1], b.sunPos[1], s),
+      THREE.MathUtils.lerp(a.sunPos[2], b.sunPos[2], s),
+    );
+    this.skyUniforms.uSunDir.value.copy(this.sunLight.position).normalize();
+
+    this.rimLight.intensity = THREE.MathUtils.lerp(a.rimInt, b.rimInt, s);
+    this.skyUniforms.uNightMix.value = THREE.MathUtils.lerp(a.nightMix, b.nightMix, s);
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(a.exposure, b.exposure, s);
+
+    const lampGlow = THREE.MathUtils.lerp(a.lampGlow, b.lampGlow, s);
+    for (let i = 0; i < this.streetLampBulbMats.length; i++) {
+      this.streetLampBulbMats[i].emissiveIntensity = lampGlow;
+    }
+
+    this.timeOfDayLabel = s < 0.5 ? a.label : b.label;
+  }
+
   private pushHud(force: boolean): void {
     const now = performance.now();
     if (!force && now - this.lastHudPushTime < 85) return;
@@ -2066,6 +2386,9 @@ export class CampusRunnerEngine {
             duration: this.activePowerUpDuration,
           }
         : null,
+      coinCombo: this.coinCombo,
+      maxCombo: this.maxCombo,
+      timeOfDayLabel: this.timeOfDayLabel,
     });
   }
 
