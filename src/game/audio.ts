@@ -553,7 +553,7 @@ class SoundEngine {
     });
   }
 
-  public playPowerUpActivate(kind: 'speed' | 'magnet'): void {
+  public playPowerUpActivate(kind: 'speed' | 'magnet' | 'freeze'): void {
     const ctx = this.ensureContext();
     const dest = this.sfxGain;
     if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
@@ -593,7 +593,7 @@ class SoundEngine {
         c.start(t);
         c.stop(t + 0.32);
       });
-    } else {
+    } else if (kind === 'magnet') {
       // Resonant magnetic hum + bright shimmer
       const hum = ctx.createOscillator();
       const hg = ctx.createGain();
@@ -620,6 +620,34 @@ class SoundEngine {
         sg.connect(dest);
         s.start(t);
         s.stop(t + 0.24);
+      });
+    } else if (kind === 'freeze') {
+      // Crystalline icy time-slow sweep + glass chimes
+      const sweep = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sweep.type = 'sine';
+      sweep.frequency.setValueAtTime(1180, now);
+      sweep.frequency.exponentialRampToValueAtTime(220, now + 0.48);
+      sg.gain.setValueAtTime(0.14, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+      sweep.connect(sg);
+      sg.connect(dest);
+      sweep.start(now);
+      sweep.stop(now + 0.54);
+
+      const chimes = [1567.98, 1318.51, 1046.5, 783.99];
+      chimes.forEach((f, i) => {
+        const c = ctx.createOscillator();
+        const cg = ctx.createGain();
+        c.type = 'triangle';
+        const t = now + i * 0.055;
+        c.frequency.setValueAtTime(f, t);
+        cg.gain.setValueAtTime(0.08, t);
+        cg.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+        c.connect(cg);
+        cg.connect(dest);
+        c.start(t);
+        c.stop(t + 0.32);
       });
     }
   }
@@ -709,6 +737,27 @@ class SoundEngine {
       gain.connect(dest);
       osc.start(t);
       osc.stop(t + 0.25);
+    });
+  }
+
+  public playGiftOpen(): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+    fanfare.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      const t = now + i * 0.048;
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.3);
     });
   }
 }

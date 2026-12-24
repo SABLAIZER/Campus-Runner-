@@ -21,12 +21,15 @@ import {
   createSpectatorStudent,
   createStormGrate,
   createStreetLamp,
+  createTimeFreezeCollectible,
+  createGiftBoxCollectible,
   createTrotroObstacle,
   createWoodenBarrierObstacle,
 } from './models';
 import { getPowerUpDuration } from './progression';
 import {
   CHARACTER_SKINS,
+  getSkinById,
   loadSkinSaveState,
   saveSkinSaveState,
   SkinId,
@@ -41,8 +44,15 @@ import {
 export type GamePhase = 'start' | 'playing' | 'gameover';
 
 export type ObstacleKind = 'trotro' | 'wooden_barrier' | 'pothole' | 'low_barrier';
-export type PowerUpKind = 'speed' | 'magnet';
-export type CollectibleKind = 'coin' | 'past_questions' | 'pure_water' | 'energy_drink' | 'coin_magnet';
+export type PowerUpKind = 'speed' | 'magnet' | 'freeze';
+export type CollectibleKind =
+  | 'coin'
+  | 'past_questions'
+  | 'pure_water'
+  | 'energy_drink'
+  | 'coin_magnet'
+  | 'time_freeze'
+  | 'gift_box';
 
 export interface RunFinishedSummary {
   bestScore: number;
@@ -137,9 +147,13 @@ interface BurstParticle {
 const LANE_X = [-2.6, 0, 2.6] as const;
 const CHUNK_LEN = 24;
 const CHUNK_COUNT = 7;
-const BASE_SPEED = 16.8;
-const SPEED_STEP = 3.8;
+const START_SPEED = 10.2;
+const WARMUP_SECONDS = 5.0;
+const RAMP_SECONDS = 11.0;
+const BASE_SPEED = 15.2;
+const SPEED_STEP = 3.4;
 const MAX_SPEED = 39;
+const TIME_FREEZE_FACTOR = 0.52;
 const LEVEL_INTERVAL_SECONDS = 26;
 const GRAVITY = -36;
 const JUMP_VELOCITY = 13.8;
@@ -148,7 +162,11 @@ const BEST_SCORE_KEY = 'campus_runner_best_score_v1';
 const SPEED_BOOST_EXTRA = 12.0;
 const SPEED_BOOST_SLOWED_EXTRA = 4.2;
 const SPEED_BOOST_MAX_CHARGES = 2;
-const MAX_HELD_POWERUPS = 3;
+const MAX_HELD_POWERUPS = 6;
+const POWERUP_MIN_SECONDS = 14.0;
+const POWERUP_MIN_WAVES = 9;
+const GIFT_MIN_SECONDS = 24.0;
+const GIFT_MIN_WAVES = 12;
 const COIN_MAGNET_RANGE = 20.0;
 const DOUBLE_TAP_MS = 340;
 const TAP_MAX_MOVE = 18;
@@ -334,7 +352,7 @@ export class CampusRunnerEngine {
   private bestScore = 0;
   private elapsedSeconds = 0;
   private speedLevel = 1;
-  private currentSpeed = BASE_SPEED;
+  private currentSpeed = START_SPEED;
   private currentCampus: string | null = null;
   private currentZoneIndex: number | null = null;
   private authLocked = true;
@@ -358,18 +376,23 @@ export class CampusRunnerEngine {
   private runCycle = 0;
 
   // Spawner
-  private nextSpawnZ = -34;
+  private nextSpawnZ = -44;
   private lastTrotroCount = 0;
   private wavesSinceWater = 0;
-  private wavesSincePowerUp = 1;
+  private wavesSincePowerUp = 0;
+  private timeSincePowerUp = 0;
+  private wavesSinceGift = 0;
+  private timeSinceGift = 0;
 
   // Power-Ups, Combo, Juice & Day-Night Cycle
   private heldPowerUps: PowerUpKind[] = [];
   private activeSpeed: { remaining: number; duration: number; charges: number } | null = null;
   private activeMagnet: { remaining: number; duration: number } | null = null;
+  private activeFreeze: { remaining: number; duration: number } | null = null;
   private speedTrailTimer = 0;
   private speedAuraRing!: THREE.Mesh;
   private magnetAuraRing!: THREE.Mesh;
+  private freezeAuraRing!: THREE.Mesh;
   private powerUpsUsed = 0;
   private coinCombo = 0;
   private coinComboTimer = 0;
@@ -682,6 +705,14 @@ export class CampusRunnerEngine {
     this.magnetAuraRing.rotation.x = Math.PI / 2;
     this.magnetAuraRing.visible = false;
     this.scene.add(this.magnetAuraRing);
+
+    this.freezeAuraRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.26, 0.05, 10, 36),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78 }),
+    );
+    this.freezeAuraRing.rotation.x = Math.PI / 2;
+    this.freezeAuraRing.visible = false;
+    this.scene.add(this.freezeAuraRing);
 
     // Build Campus Chunks
     this.initCampusChunks();
@@ -1153,7 +1184,7 @@ export class CampusRunnerEngine {
     this.hearts = 3;
     this.elapsedSeconds = 0;
     this.speedLevel = 1;
-    this.currentSpeed = BASE_SPEED;
+    this.currentSpeed = START_SPEED;
     this.currentCampus = null;
     this.currentZoneIndex = null;
 
@@ -1166,15 +1197,20 @@ export class CampusRunnerEngine {
     this.invulnTimer = 0;
     this.lecturerCloseTimer = 0;
     this.shakeTimer = 0;
-    this.nextSpawnZ = -34;
+    this.nextSpawnZ = -44;
     this.wavesSinceWater = 0;
-    this.wavesSincePowerUp = 1;
+    this.wavesSincePowerUp = 0;
+    this.timeSincePowerUp = 2.0;
+    this.wavesSinceGift = 0;
+    this.timeSinceGift = 4.0;
     this.heldPowerUps = [];
     this.activeSpeed = null;
     this.activeMagnet = null;
+    this.activeFreeze = null;
     this.speedTrailTimer = 0;
     this.speedAuraRing.visible = false;
     this.magnetAuraRing.visible = false;
+    this.freezeAuraRing.visible = false;
     this.powerUpsUsed = 0;
     this.coinCombo = 0;
     this.coinComboTimer = 0;
@@ -1274,16 +1310,24 @@ export class CampusRunnerEngine {
     }
   }
 
+  public activateHeldPowerUpByKind(kind: PowerUpKind): boolean {
+    const idx = this.heldPowerUps.indexOf(kind);
+    if (idx < 0) return false;
+    return this.activateHeldPowerUp(idx);
+  }
+
   public activateHeldPowerUp(index?: number): boolean {
     if (this.authLocked || this.phase !== 'playing' || this.paused) return false;
     if (this.heldPowerUps.length === 0) return false;
 
     let pickIdx = index ?? -1;
     if (pickIdx < 0 || pickIdx >= this.heldPowerUps.length) {
-      // Prefer activating a power-up type that isn't already running so players can combine Speed + Magnet
-      const inactiveIdx = this.heldPowerUps.findIndex((p) =>
-        p === 'speed' ? this.activeSpeed === null : this.activeMagnet === null,
-      );
+      // Prefer activating a power-up type that isn't already running so players can combine Speed + Magnet + Freeze
+      const inactiveIdx = this.heldPowerUps.findIndex((p) => {
+        if (p === 'speed') return this.activeSpeed === null;
+        if (p === 'magnet') return this.activeMagnet === null;
+        return this.activeFreeze === null;
+      });
       pickIdx = inactiveIdx >= 0 ? inactiveIdx : 0;
     }
 
@@ -1317,7 +1361,7 @@ export class CampusRunnerEngine {
       this.shakeTimer = 0.22;
       this.lecturerCloseTimer = 0;
       this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'blue', 18);
-    } else {
+    } else if (kind === 'magnet') {
       if (this.activeMagnet) {
         const nextRemaining = Math.min(baseDuration * 1.6, this.activeMagnet.remaining + baseDuration * 0.75);
         this.activeMagnet = {
@@ -1335,6 +1379,24 @@ export class CampusRunnerEngine {
         this.triggerBanner('COIN MAGNET ACTIVE!');
       }
       this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'gold', 18);
+    } else {
+      if (this.activeFreeze) {
+        const nextRemaining = Math.min(baseDuration * 1.6, this.activeFreeze.remaining + baseDuration * 0.75);
+        this.activeFreeze = {
+          remaining: nextRemaining,
+          duration: Math.max(this.activeFreeze.duration, nextRemaining),
+        };
+        this.triggerToast('FREEZE EXTENDED!', 'blue');
+        this.triggerBanner('TIME FREEZE EXTENDED!');
+      } else {
+        this.activeFreeze = {
+          remaining: baseDuration,
+          duration: baseDuration,
+        };
+        this.triggerToast('TIME FREEZE!', 'blue');
+        this.triggerBanner('TIME FREEZE! WORLD SLOWED!');
+      }
+      this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'blue', 20);
     }
 
     this.pushHud(true);
@@ -1437,16 +1499,20 @@ export class CampusRunnerEngine {
     const patternRoll = Math.random();
     const types: ObstacleKind[] = ['trotro', 'wooden_barrier', 'pothole', 'low_barrier'];
 
-    if (patternRoll < 0.26) {
+    // Keep the opening warmup seconds friendly so players never lose on the spot
+    if (this.elapsedSeconds < 9 || patternRoll < 0.26) {
       // Single obstacle in 1 lane + coin line in another lane
       const obsLane = lanes[0];
-      const kind = types[Math.floor(Math.random() * types.length)];
+      const kind =
+        this.elapsedSeconds < 6
+          ? types[Math.floor(Math.random() * 3) + 1] // no Trotro in first 6 seconds
+          : types[Math.floor(Math.random() * types.length)];
       this.createObstacle(kind, obsLane, z);
 
       const coinLane = lanes[1];
       this.spawnCoinLine(coinLane, z + 2, 4, 2.2);
 
-      // Maybe Past Questions or Pure Water in lane 2
+      // Maybe Past Questions, Pure Water, Gift Box, or rare Power-Up in lane 2
       this.maybeSpawnSpecialCollectible(lanes[2], z);
     } else if (patternRoll < 0.68) {
       // Two obstacles leaving 1 guaranteed safe / contrasting lane
@@ -1493,7 +1559,7 @@ export class CampusRunnerEngine {
       case 'trotro': {
         mesh = createTrotroObstacle(this.textures);
         const alreadyMovingNearby = this.obstacles.some((o) => o.moving && o.z < -45);
-        if (this.elapsedSeconds >= 5 && !alreadyMovingNearby && Math.random() < 0.55) {
+        if (this.elapsedSeconds >= 10 && !alreadyMovingNearby && Math.random() < 0.55) {
           moving = true;
           extraSpeed = MOVING_TROTRO_EXTRA_SPEED;
           const headlightMat = mesh.userData.headlightMat as THREE.MeshStandardMaterial | undefined;
@@ -1544,19 +1610,40 @@ export class CampusRunnerEngine {
   private maybeSpawnSpecialCollectible(lane: number, z: number): void {
     this.wavesSinceWater++;
     this.wavesSincePowerUp++;
-    const needHeart = this.hearts < 3;
-    const waterChance = needHeart ? 0.24 : 0.08;
+    this.wavesSinceGift++;
 
-    // Guarantee a power-up appears briskly so players enjoy collecting & double-tapping them
-    const powerUpDue = this.wavesSincePowerUp >= 3;
-    if (powerUpDue && (this.wavesSincePowerUp >= 5 || Math.random() < 0.48)) {
-      const kind: CollectibleKind = Math.random() < 0.5 ? 'energy_drink' : 'coin_magnet';
+    const activeSkin = getSkinById(this.selectedSkin);
+    const giftLuck = activeSkin.bonusGiftChance ?? 0;
+    const needHeart = this.hearts < 3;
+    const waterChance = needHeart ? 0.22 : 0.07;
+
+    // 1. Rare Mystery Gift Box surprise (with bonus chance for Legendary characters/outfits)
+    const giftDue = this.wavesSinceGift >= GIFT_MIN_WAVES && this.timeSinceGift >= GIFT_MIN_SECONDS;
+    if (giftDue && Math.random() < 0.28 + giftLuck) {
+      this.addCollectible('gift_box', lane, 1.15, z);
+      this.wavesSinceGift = 0;
+      this.timeSinceGift = 0;
+      return;
+    }
+
+    // 2. Spaced-out power-ups so players don't collect 5 in a row
+    const powerUpDue =
+      this.wavesSincePowerUp >= POWERUP_MIN_WAVES && this.timeSincePowerUp >= POWERUP_MIN_SECONDS;
+    if (powerUpDue && Math.random() < 0.26) {
+      const r = Math.random();
+      let kind: CollectibleKind;
+      if (this.speedLevel >= 2) {
+        kind = r < 0.34 ? 'energy_drink' : r < 0.66 ? 'coin_magnet' : 'time_freeze';
+      } else {
+        kind = r < 0.4 ? 'energy_drink' : r < 0.76 ? 'coin_magnet' : 'time_freeze';
+      }
       this.addCollectible(kind, lane, 1.15, z);
       this.wavesSincePowerUp = 0;
-    } else if (this.wavesSinceWater >= 4 && Math.random() < waterChance) {
+      this.timeSincePowerUp = 0;
+    } else if (this.wavesSinceWater >= 6 && Math.random() < waterChance) {
       this.addCollectible('pure_water', lane, 1.05, z);
       this.wavesSinceWater = 0;
-    } else if (Math.random() < 0.26) {
+    } else if (Math.random() < 0.22) {
       this.addCollectible('past_questions', lane, 1.1, z);
     }
   }
@@ -1567,7 +1654,9 @@ export class CampusRunnerEngine {
     else if (kind === 'past_questions') mesh = createPastQuestionsCollectible(this.textures);
     else if (kind === 'pure_water') mesh = createPureWaterCollectible(this.textures);
     else if (kind === 'energy_drink') mesh = createEnergyDrinkCollectible();
-    else mesh = createCoinMagnetCollectible();
+    else if (kind === 'coin_magnet') mesh = createCoinMagnetCollectible();
+    else if (kind === 'time_freeze') mesh = createTimeFreezeCollectible();
+    else mesh = createGiftBoxCollectible();
 
     mesh.position.set(LANE_X[lane], y, z);
     this.scene.add(mesh);
@@ -1734,6 +1823,8 @@ export class CampusRunnerEngine {
     }
 
     this.elapsedSeconds += dt;
+    this.timeSincePowerUp += dt;
+    this.timeSinceGift += dt;
     this.dayCycleTime = (this.dayCycleTime + dt) % DAY_CYCLE_DURATION;
     this.updateDayNightCycle(this.dayCycleTime);
 
@@ -1747,11 +1838,21 @@ export class CampusRunnerEngine {
       }
     }
 
+    // Gentle slow start -> smooth ramp to base speed -> level-based acceleration
+    if (this.elapsedSeconds <= WARMUP_SECONDS) {
+      this.currentSpeed = START_SPEED;
+    } else if (this.elapsedSeconds < WARMUP_SECONDS + RAMP_SECONDS) {
+      const t = (this.elapsedSeconds - WARMUP_SECONDS) / RAMP_SECONDS;
+      const eased = t * t * (3 - 2 * t);
+      this.currentSpeed = THREE.MathUtils.lerp(START_SPEED, BASE_SPEED, eased);
+    } else {
+      this.currentSpeed = Math.min(MAX_SPEED, BASE_SPEED + (this.speedLevel - 1) * SPEED_STEP);
+    }
+
     // Speed increases & enter new campus every 26 seconds!
     const newLevel = 1 + Math.floor(this.elapsedSeconds / LEVEL_INTERVAL_SECONDS);
     if (newLevel > this.speedLevel) {
       this.speedLevel = newLevel;
-      this.currentSpeed = Math.min(MAX_SPEED, BASE_SPEED + (this.speedLevel - 1) * SPEED_STEP);
       soundEngine.playSpeedUp();
 
       const zoneIndex = (this.speedLevel - 2) % CAMPUS_ZONES.length;
@@ -1782,7 +1883,7 @@ export class CampusRunnerEngine {
       }
     }
 
-    // Update active power-up timers (Speed Boost and Coin Magnet can run together!)
+    // Update active power-up timers (Speed Boost, Coin Magnet, and Time Freeze can run together!)
     if (this.activeSpeed) {
       this.activeSpeed.remaining -= dt;
       if (this.activeSpeed.remaining <= 0) {
@@ -1802,19 +1903,31 @@ export class CampusRunnerEngine {
         this.pushHud(true);
       }
     }
+    if (this.activeFreeze) {
+      this.activeFreeze.remaining -= dt;
+      if (this.activeFreeze.remaining <= 0) {
+        this.activeFreeze = null;
+        this.freezeAuraRing.visible = false;
+        soundEngine.playPowerUpEnd();
+        this.pushHud(true);
+      }
+    }
 
     const isSpeedBoost = this.activeSpeed !== null;
     const isSpeedSlowed = this.activeSpeed !== null && this.activeSpeed.charges <= 1;
     const isMagnet = this.activeMagnet !== null;
+    const isFreeze = this.activeFreeze !== null;
     const speedExtra = isSpeedBoost
       ? isSpeedSlowed
         ? SPEED_BOOST_SLOWED_EXTRA
         : SPEED_BOOST_EXTRA
       : 0;
-    const effectiveSpeed = Math.min(48, this.currentSpeed + speedExtra);
+    const rawSpeed = Math.min(48, this.currentSpeed + speedExtra);
+    const effectiveSpeed = isFreeze ? rawSpeed * TIME_FREEZE_FACTOR : rawSpeed;
 
-    // Passive distance score (2x during Speed Boost!)
-    this.distanceScoreAcc += dt * (effectiveSpeed * (isSpeedBoost ? 1.5 : 0.75));
+    // Passive distance score (boosted by active skin multiplier & Speed Boost!)
+    const skinMult = getSkinById(this.selectedSkin).scoreMultiplier;
+    this.distanceScoreAcc += dt * (rawSpeed * (isSpeedBoost ? 1.5 : 0.75) * skinMult);
     if (this.distanceScoreAcc >= 1) {
       const pts = Math.floor(this.distanceScoreAcc);
       this.distanceScoreAcc -= pts;
@@ -1860,6 +1973,12 @@ export class CampusRunnerEngine {
       this.magnetAuraRing.position.set(this.playerX, this.playerY + 0.9, 0);
       const pulse = 1 + Math.sin(timeSec * 8) * 0.14;
       this.magnetAuraRing.scale.set(pulse, pulse, 1);
+    }
+    this.freezeAuraRing.visible = isFreeze;
+    if (isFreeze) {
+      this.freezeAuraRing.position.set(this.playerX, this.playerY + 0.78, 0);
+      const pulse = 1 + Math.sin(timeSec * 5) * 0.08;
+      this.freezeAuraRing.scale.set(pulse, pulse, 1);
     }
 
     // Shadow shrinks slightly during jump
@@ -1985,7 +2104,8 @@ export class CampusRunnerEngine {
 
     for (let i = this.obstacles.length - 1; i >= 0; i--) {
       const obs = this.obstacles[i];
-      const obsMoveZ = obs.moving ? (effectiveSpeed + obs.extraSpeed) * dt : moveZ;
+      const movingExtra = isFreeze ? obs.extraSpeed * TIME_FREEZE_FACTOR : obs.extraSpeed;
+      const obsMoveZ = obs.moving ? (effectiveSpeed + movingExtra) * dt : moveZ;
       obs.z += obsMoveZ;
       obs.mesh.position.z = obs.z;
 
@@ -2132,7 +2252,7 @@ export class CampusRunnerEngine {
     }
 
     // Camera follow behind player with smooth damping, speed FOV, and hit shake
-    const targetFov = 62 + Math.min(18, (effectiveSpeed - BASE_SPEED) * 0.62);
+    const targetFov = 62 + THREE.MathUtils.clamp((effectiveSpeed - BASE_SPEED) * 0.62, -2, 18);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
       this.camera.updateProjectionMatrix();
@@ -2208,6 +2328,7 @@ export class CampusRunnerEngine {
   }
 
   private handleCollectiblePickup(col: ActiveCollectible): void {
+    const skinMult = getSkinById(this.selectedSkin).scoreMultiplier;
     if (col.kind === 'coin') {
       this.coins += 1;
       this.bankedCoins += 1;
@@ -2218,7 +2339,7 @@ export class CampusRunnerEngine {
       }
       this.coinComboTimer = COMBO_DECAY_SECONDS;
       if (this.coinCombo > this.maxCombo) this.maxCombo = this.coinCombo;
-      const coinPts = 10 * this.coinCombo;
+      const coinPts = Math.round(10 * this.coinCombo * skinMult);
       this.score += coinPts;
       saveSkinSaveState({
         bankedCoins: this.bankedCoins,
@@ -2230,14 +2351,15 @@ export class CampusRunnerEngine {
         this.triggerToast(`+${coinPts} · x${this.coinCombo}`, 'gold');
       } else {
         soundEngine.playCoin();
-        this.triggerToast('+10', 'gold');
+        this.triggerToast(`+${coinPts}`, 'gold');
       }
       this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'gold', this.coinCombo >= 3 ? 12 : 8);
     } else if (col.kind === 'past_questions') {
-      this.score += 50;
+      const pts = Math.round(50 * skinMult);
+      this.score += pts;
       soundEngine.playPastQuestions();
       this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'green', 14);
-      this.triggerToast('PAST QUESTIONS +50', 'green');
+      this.triggerToast(`PAST QUESTIONS +${pts}`, 'green');
     } else if (col.kind === 'pure_water') {
       soundEngine.playPureWater();
       this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'blue', 14);
@@ -2248,22 +2370,99 @@ export class CampusRunnerEngine {
         this.score += 25;
         this.triggerToast('PURE WATER +25', 'blue');
       }
-    } else if (col.kind === 'energy_drink' || col.kind === 'coin_magnet') {
-      const powerKind: PowerUpKind = col.kind === 'energy_drink' ? 'speed' : 'magnet';
-      const label = powerKind === 'speed' ? 'SPEED BOOST' : 'COIN MAGNET';
+    } else if (col.kind === 'gift_box') {
+      // Extraordinary mystery gift surprise — unwraps right away!
+      soundEngine.playGiftOpen();
+      this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'gold', 18);
+      this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'green', 14);
+      this.shakeTimer = 0.2;
+      this.hitStopTimer = 0.04;
+
+      const roll = Math.random();
+      if (roll < 0.14) {
+        this.coins += 250;
+        this.bankedCoins += 250;
+        this.triggerToast('JACKPOT! +250 COINS', 'gold');
+        this.triggerBanner('GIFT UNLOCKED: +250 COINS JACKPOT!');
+      } else if (roll < 0.4) {
+        this.coins += 120;
+        this.bankedCoins += 120;
+        this.triggerToast('GIFT: +120 COINS!', 'gold');
+        this.triggerBanner('SURPRISE GIFT: +120 COINS!');
+      } else if (roll < 0.6) {
+        if (this.hearts < 3) {
+          this.hearts += 1;
+          this.coins += 80;
+          this.bankedCoins += 80;
+          this.triggerToast('GIFT: +1 LIFE & +80 COINS!', 'green');
+          this.triggerBanner('SURPRISE GIFT: EXTRA LIFE + 80 COINS!');
+        } else {
+          this.coins += 180;
+          this.bankedCoins += 180;
+          this.triggerToast('GIFT: +180 COINS!', 'gold');
+          this.triggerBanner('SURPRISE GIFT: +180 COINS!');
+        }
+      } else if (roll < 0.84) {
+        const gifts: PowerUpKind[] = ['speed', 'magnet', 'freeze'];
+        const picked = gifts[Math.floor(Math.random() * gifts.length)];
+        const label =
+          picked === 'speed' ? 'SPEED BOOST' : picked === 'magnet' ? 'COIN MAGNET' : 'TIME FREEZE';
+        this.coins += 50;
+        this.bankedCoins += 50;
+        if (this.heldPowerUps.length < MAX_HELD_POWERUPS) {
+          this.heldPowerUps.push(picked);
+          this.triggerToast(`GIFT: ${label} + 50`, 'blue');
+          this.triggerBanner(`SURPRISE GIFT: ${label} & +50 COINS!`);
+        } else {
+          this.coins += 100;
+          this.bankedCoins += 100;
+          this.triggerToast('GIFT: +150 COINS!', 'gold');
+          this.triggerBanner('SURPRISE GIFT: +150 COINS!');
+        }
+      } else {
+        const bonusPts = Math.round(450 * skinMult);
+        this.score += bonusPts;
+        this.coins += 60;
+        this.bankedCoins += 60;
+        this.triggerToast(`GIFT: +${bonusPts} PTS!`, 'green');
+        this.triggerBanner(`SURPRISE GIFT: +${bonusPts} PTS & +60 COINS!`);
+      }
+      saveSkinSaveState({
+        bankedCoins: this.bankedCoins,
+        unlockedSkins: this.unlockedSkins,
+        selectedSkin: this.selectedSkin,
+      });
+    } else if (
+      col.kind === 'energy_drink' ||
+      col.kind === 'coin_magnet' ||
+      col.kind === 'time_freeze'
+    ) {
+      const powerKind: PowerUpKind =
+        col.kind === 'energy_drink'
+          ? 'speed'
+          : col.kind === 'coin_magnet'
+            ? 'magnet'
+            : 'freeze';
+      const label =
+        powerKind === 'speed'
+          ? 'SPEED BOOST'
+          : powerKind === 'magnet'
+            ? 'COIN MAGNET'
+            : 'TIME FREEZE';
+      const burstColor = powerKind === 'magnet' ? 'gold' : 'blue';
       soundEngine.playPowerUpPickup();
-      this.spawnBurst(LANE_X[col.lane], col.y, col.z, powerKind === 'speed' ? 'blue' : 'gold', 14);
+      this.spawnBurst(LANE_X[col.lane], col.y, col.z, burstColor, 14);
       if (this.heldPowerUps.length < MAX_HELD_POWERUPS) {
         this.heldPowerUps.push(powerKind);
-        const count = this.heldPowerUps.length;
+        const sameCount = this.heldPowerUps.filter((k) => k === powerKind).length;
         this.triggerToast(
-          count > 1 ? `ADDED ${label}! (${count}/${MAX_HELD_POWERUPS})` : `${label} READY!`,
-          powerKind === 'speed' ? 'blue' : 'gold',
+          sameCount > 1 ? `${label} ×${sameCount}!` : `${label} READY!`,
+          burstColor,
         );
         this.triggerBanner('DOUBLE-TAP TO ACTIVATE!');
       } else {
         this.score += 40;
-        this.triggerToast(`BAG FULL · ${label} +40!`, powerKind === 'speed' ? 'blue' : 'gold');
+        this.triggerToast(`BAG FULL · ${label} +40!`, burstColor);
       }
     }
     this.pushHud(true);
@@ -2567,6 +2766,15 @@ export class CampusRunnerEngine {
                 kind: 'magnet' as PowerUpKind,
                 remaining: Math.max(0, this.activeMagnet.remaining),
                 duration: this.activeMagnet.duration,
+              },
+            ]
+          : []),
+        ...(this.activeFreeze
+          ? [
+              {
+                kind: 'freeze' as PowerUpKind,
+                remaining: Math.max(0, this.activeFreeze.remaining),
+                duration: this.activeFreeze.duration,
               },
             ]
           : []),

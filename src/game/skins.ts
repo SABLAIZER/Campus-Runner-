@@ -10,12 +10,17 @@ export type SkinId =
   | 'kofi';
 
 export type SkinCategory = 'character' | 'outfit';
+export type SkinRarity = 'Starter' | 'Rare' | 'Epic' | 'Legendary';
 
 export interface CharacterSkin {
   id: SkinId;
   category: SkinCategory;
+  rarity: SkinRarity;
   name: string;
   subtitle: string;
+  perkLabel: string;
+  scoreMultiplier: number;
+  bonusGiftChance?: number;
   badge?: string;
   cost: number;
   swatchPrimary: string;
@@ -27,8 +32,11 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
   {
     id: 'default',
     category: 'character',
+    rarity: 'Starter',
     name: 'Aizer',
     subtitle: 'Main runner · Sage hoodie & curly fade',
+    perkLabel: 'Standard run',
+    scoreMultiplier: 1.0,
     badge: 'Main',
     cost: 0,
     swatchPrimary: '#8fb86d',
@@ -37,36 +45,49 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
   {
     id: 'ama',
     category: 'character',
+    rarity: 'Rare',
     name: 'Maya',
     subtitle: 'Double afro puffs, varsity jacket & hoops',
-    cost: 60,
+    perkLabel: '+10% score',
+    scoreMultiplier: 1.1,
+    cost: 450,
     swatchPrimary: '#f59e0b',
     swatchSecondary: '#0f766e',
   },
   {
     id: 'kwame',
     category: 'character',
+    rarity: 'Epic',
     name: 'Marcus',
     subtitle: 'Cornrows, shades, letterman & headphones',
-    cost: 110,
+    perkLabel: '+20% score',
+    scoreMultiplier: 1.2,
+    cost: 950,
     swatchPrimary: '#b91c1c',
     swatchSecondary: '#f8fafc',
   },
   {
     id: 'efua',
     category: 'character',
+    rarity: 'Epic',
     name: 'Zoe',
     subtitle: 'Beaded braids, round glasses & purple hoodie',
-    cost: 160,
+    perkLabel: '+25% score',
+    scoreMultiplier: 1.25,
+    cost: 1800,
     swatchPrimary: '#7c3aed',
     swatchSecondary: '#fb7185',
   },
   {
     id: 'kofi',
     category: 'character',
+    rarity: 'Legendary',
     name: 'Jayden',
     subtitle: 'Bucket hat, sculpted locs & Kente bomber',
-    cost: 240,
+    perkLabel: '+35% score · +Gift luck',
+    scoreMultiplier: 1.35,
+    bonusGiftChance: 0.1,
+    cost: 3200,
     swatchPrimary: '#1d4ed8',
     swatchSecondary: '#eab308',
   },
@@ -75,40 +96,57 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
   {
     id: 'lab_coat',
     category: 'outfit',
+    rarity: 'Rare',
     name: 'Science Lab Coat',
     subtitle: 'White lab coat & safety goggles',
-    cost: 40,
+    perkLabel: '+10% score',
+    scoreMultiplier: 1.1,
+    cost: 300,
     swatchPrimary: '#f8fafc',
     swatchSecondary: '#0284c7',
   },
   {
     id: 'sports_kit',
     category: 'outfit',
+    rarity: 'Epic',
     name: 'Campus Sports Kit',
     subtitle: 'Red & gold jersey, shorts & headband',
-    cost: 80,
+    perkLabel: '+15% score',
+    scoreMultiplier: 1.15,
+    cost: 750,
     swatchPrimary: '#dc2626',
     swatchSecondary: '#facc15',
   },
   {
     id: 'engineering',
     category: 'outfit',
+    rarity: 'Epic',
     name: 'Engineering Vest',
     subtitle: 'High-vis safety vest & hard hat',
-    cost: 120,
+    perkLabel: '+25% score',
+    scoreMultiplier: 1.25,
+    cost: 1400,
     swatchPrimary: '#f97316',
     swatchSecondary: '#facc15',
   },
   {
     id: 'kente_grad',
     category: 'outfit',
+    rarity: 'Legendary',
     name: 'Graduation Gown',
     subtitle: 'Academic gown, Kente stole & cap',
-    cost: 180,
+    perkLabel: '+35% score · +Gift luck',
+    scoreMultiplier: 1.35,
+    bonusGiftChance: 0.1,
+    cost: 2600,
     swatchPrimary: '#18181b',
     swatchSecondary: '#eab308',
   },
 ];
+
+export function getSkinById(id: SkinId): CharacterSkin {
+  return CHARACTER_SKINS.find((s) => s.id === id) ?? CHARACTER_SKINS[0];
+}
 
 const SKIN_STORAGE_KEY = 'campus_runner_skins_v1';
 

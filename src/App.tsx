@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
   Check,
   Coins,
+  Gift,
   Heart,
   Home,
   ListChecks,
@@ -16,6 +17,7 @@ import {
   Settings,
   Share2,
   Shirt,
+  Snowflake,
   Trophy,
   Users,
   Volume2,
@@ -31,7 +33,12 @@ import { MissionsModal } from './components/MissionsModal';
 import { ScoreCardModal } from './components/ScoreCardModal';
 import { auth } from './firebase';
 import { AudioSettings, soundEngine } from './game/audio';
-import { CampusRunnerEngine, HudSnapshot, RunFinishedSummary } from './game/CampusRunnerEngine';
+import {
+  CampusRunnerEngine,
+  HudSnapshot,
+  PowerUpKind,
+  RunFinishedSummary,
+} from './game/CampusRunnerEngine';
 import { publishLeaderboardScore } from './game/leaderboard';
 import {
   loadOrCreatePlayerProfile,
@@ -284,8 +291,8 @@ function CampusRunnerApp() {
     engineRef.current?.togglePause();
   };
 
-  const handleActivatePowerUp = (index?: number) => {
-    engineRef.current?.activateHeldPowerUp(index);
+  const handleActivatePowerUpByKind = (kind: PowerUpKind) => {
+    engineRef.current?.activateHeldPowerUpByKind(kind);
   };
 
   const handleCloseAudioModal = () => {
@@ -545,7 +552,7 @@ function CampusRunnerApp() {
                 onClick={handleTogglePause}
                 aria-label="Pause and audio settings"
                 title="Pause / Settings (Esc)"
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
               >
                 <Pause className="h-5 w-5 text-amber-300" aria-hidden="true" />
               </button>
@@ -575,11 +582,12 @@ function CampusRunnerApp() {
         </div>
       )}
 
-      {/* Active Power-Up Timer Bars (Speed Boost & Coin Magnet can run together) */}
+      {/* Active Power-Up Timer Bars (Speed Boost, Coin Magnet & Time Freeze can run together) */}
       {hud.phase === 'playing' && hud.activePowerUps.length > 0 && (
         <div className="pointer-events-none fixed top-5 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[244px] space-y-2">
           {hud.activePowerUps.map((pu) => {
             const isSpeed = pu.kind === 'speed';
+            const isFreeze = pu.kind === 'freeze';
             const isSlowed = isSpeed && (pu.charges ?? 2) <= 1;
             return (
               <div
@@ -589,7 +597,9 @@ function CampusRunnerApp() {
                     ? isSlowed
                       ? 'border-amber-400/70'
                       : 'border-cyan-400/55'
-                    : 'border-rose-400/55'
+                    : isFreeze
+                      ? 'border-sky-400/70'
+                      : 'border-rose-400/55'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
@@ -599,17 +609,27 @@ function CampusRunnerApp() {
                         ? isSlowed
                           ? 'text-amber-300'
                           : 'text-cyan-300'
-                        : 'text-rose-300'
+                        : isFreeze
+                          ? 'text-sky-300'
+                          : 'text-rose-300'
                     }`}
                   >
                     {isSpeed ? (
                       <Zap className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    ) : isFreeze ? (
+                      <Snowflake className="h-3.5 w-3.5" aria-hidden="true" />
                     ) : (
                       <Magnet className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {isSpeed ? (isSlowed ? 'BOOST SLOWED' : 'SPEED BOOST') : 'COIN MAGNET'}
+                    {isSpeed
+                      ? isSlowed
+                        ? 'BOOST SLOWED'
+                        : 'SPEED BOOST'
+                      : isFreeze
+                        ? 'TIME FREEZE'
+                        : 'COIN MAGNET'}
                   </span>
-                  <span className="font-score text-white">{pu.remaining.toFixed(1)}s</span>
+                  <span className="font-score text-white tabular-nums">{pu.remaining.toFixed(1)}s</span>
                 </div>
 
                 {isSpeed && pu.maxCharges && (
@@ -639,7 +659,9 @@ function CampusRunnerApp() {
                         ? isSlowed
                           ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
                           : 'bg-gradient-to-r from-cyan-400 to-lime-300'
-                        : 'bg-gradient-to-r from-rose-500 to-amber-300'
+                        : isFreeze
+                          ? 'bg-gradient-to-r from-sky-500 to-cyan-200'
+                          : 'bg-gradient-to-r from-rose-500 to-amber-300'
                     }`}
                     style={{
                       width: `${Math.max(0, Math.min(100, (pu.remaining / pu.duration) * 100))}%`,
@@ -652,56 +674,79 @@ function CampusRunnerApp() {
         </div>
       )}
 
-      {/* Held Power-Up Queue (hold up to 3 — double-tap, press E/Shift, or tap any slot) */}
-      {hud.phase === 'playing' && hud.heldPowerUps.length > 0 && !hud.paused && (
-        <div className="fixed bottom-14 right-4 sm:right-6 z-20 flex flex-col items-end gap-2">
-          {hud.heldPowerUps.map((kind, idx) => (
-            <button
-              key={`${kind}-${idx}`}
-              type="button"
-              onClick={() => handleActivatePowerUp(idx)}
-              aria-label={
+      {/* Held Power-Up Stacks (one card per power-up type; identical ones show ×N count) */}
+      {hud.phase === 'playing' && hud.heldPowerUps.length > 0 && !hud.paused && (() => {
+        const grouped: { kind: PowerUpKind; count: number }[] = [];
+        for (const kind of hud.heldPowerUps) {
+          const existing = grouped.find((g) => g.kind === kind);
+          if (existing) existing.count += 1;
+          else grouped.push({ kind, count: 1 });
+        }
+        return (
+          <div className="fixed bottom-14 right-4 sm:right-6 z-20 flex flex-col items-end gap-2">
+            {grouped.map(({ kind, count }, idx) => {
+              const label =
                 kind === 'speed'
-                  ? 'Activate Speed Boost (or double-tap screen)'
-                  : 'Activate Coin Magnet (or double-tap screen)'
-              }
-              className={`flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left shadow-2xl active:scale-95 transition-transform cursor-pointer ${
-                idx === 0 ? 'animate-pulse' : 'opacity-90'
-              } ${
+                  ? 'Speed Boost'
+                  : kind === 'freeze'
+                    ? 'Time Freeze'
+                    : 'Coin Magnet';
+              const borderClass =
                 kind === 'speed'
-                  ? 'border-cyan-400/80 bg-slate-950/92'
-                  : 'border-rose-400/80 bg-slate-950/92'
-              }`}
-            >
-              <span
-                className={`flex h-9 w-9 items-center justify-center rounded-xl shrink-0 ${
-                  kind === 'speed'
-                    ? 'bg-cyan-500/20 text-cyan-300'
-                    : 'bg-rose-500/20 text-rose-300'
-                }`}
-              >
-                {kind === 'speed' ? (
-                  <Zap className="h-5 w-5 fill-cyan-300" aria-hidden="true" />
-                ) : (
-                  <Magnet className="h-5 w-5" aria-hidden="true" />
-                )}
-              </span>
-              <span className="flex flex-col leading-tight">
-                <span className="font-display text-xs sm:text-sm font-extrabold text-white whitespace-nowrap">
-                  {kind === 'speed' ? 'Speed Boost' : 'Coin Magnet'}
-                </span>
-                <span
-                  className={`text-[10px] font-bold tracking-wide whitespace-nowrap ${
-                    kind === 'speed' ? 'text-cyan-300' : 'text-amber-300'
-                  }`}
+                  ? 'border-cyan-400/80'
+                  : kind === 'freeze'
+                    ? 'border-sky-400/80'
+                    : 'border-rose-400/80';
+              const iconBgClass =
+                kind === 'speed'
+                  ? 'bg-cyan-500/20 text-cyan-300'
+                  : kind === 'freeze'
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'bg-rose-500/20 text-rose-300';
+              const subTextClass =
+                kind === 'speed'
+                  ? 'text-cyan-300'
+                  : kind === 'freeze'
+                    ? 'text-sky-300'
+                    : 'text-amber-300';
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => handleActivatePowerUpByKind(kind)}
+                  aria-label={`Activate ${label}${count > 1 ? ` (${count} stacked)` : ''} (or double-tap screen)`}
+                  className={`flex items-center gap-2.5 rounded-2xl border bg-slate-950/92 px-3.5 py-2.5 text-left shadow-2xl active:scale-95 transition-transform cursor-pointer ${
+                    idx === 0 ? 'animate-pulse' : 'opacity-95'
+                  } ${borderClass}`}
                 >
-                  {idx === 0 ? 'Double-tap · E' : 'Tap to use'}
-                </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+                  <span className={`relative flex h-9 w-9 items-center justify-center rounded-xl shrink-0 ${iconBgClass}`}>
+                    {kind === 'speed' ? (
+                      <Zap className="h-5 w-5 fill-cyan-300" aria-hidden="true" />
+                    ) : kind === 'freeze' ? (
+                      <Snowflake className="h-5 w-5" aria-hidden="true" />
+                    ) : (
+                      <Magnet className="h-5 w-5" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="flex flex-col leading-tight">
+                    <span className="flex items-center gap-1.5 font-display text-xs sm:text-sm font-extrabold text-white whitespace-nowrap">
+                      <span>{label}</span>
+                      {count > 1 && (
+                        <span className="rounded-md bg-white/15 px-1.5 py-0.5 font-score text-[11px] font-bold text-amber-300">
+                          ×{count}
+                        </span>
+                      )}
+                    </span>
+                    <span className={`text-[10px] font-bold tracking-wide whitespace-nowrap ${subTextClass}`}>
+                      {idx === 0 ? 'Double-tap · E' : 'Tap to use'}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Subtle Bottom Controls Hint during Play */}
       {hud.phase === 'playing' && (
@@ -907,19 +952,22 @@ function CampusRunnerApp() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 <div>
                   <div className="font-bold text-amber-300">Gold Coins</div>
-                  <div className="text-slate-300">+10 pts · Unlock Runners</div>
+                  <div className="text-slate-300">Unlock rare runners</div>
                 </div>
                 <div>
-                  <div className="font-bold text-cyan-300">Energy Drink</div>
-                  <div className="text-slate-300">Double-tap · Speed Shield</div>
+                  <div className="font-bold text-cyan-300">Energy & Magnet</div>
+                  <div className="text-slate-300">Boost shield & pull coins</div>
                 </div>
                 <div>
-                  <div className="font-bold text-rose-300">Coin Magnet</div>
-                  <div className="text-slate-300">Double-tap · Pull Coins</div>
+                  <div className="font-bold text-sky-300">Time Freeze</div>
+                  <div className="text-slate-300">Slows fast levels down</div>
                 </div>
                 <div>
-                  <div className="font-bold text-sky-300">Pure Water</div>
-                  <div className="text-slate-300">+1 Life Heart</div>
+                  <div className="inline-flex items-center gap-1 font-bold text-emerald-300">
+                    <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+                    Mystery Gift
+                  </div>
+                  <div className="text-slate-300">Jackpot coins & surprises</div>
                 </div>
               </div>
             </div>
@@ -943,7 +991,7 @@ function CampusRunnerApp() {
                         ? 'Unlock and run as your favorite character'
                         : lockerTab === 'outfit'
                           ? 'Unlock outfits for Aizer using your collected coins'
-                          : 'Spend coins to extend Energy Drink and Coin Magnet durations'}
+                          : 'Spend coins to extend Energy Drink, Coin Magnet, and Time Freeze'}
                     </p>
                   </div>
                 </div>
@@ -1009,23 +1057,31 @@ function CampusRunnerApp() {
               </div>
 
               {lockerTab === 'upgrades' ? (
-                <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[38vh] overflow-y-auto pr-0.5">
+                <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 max-h-[38vh] overflow-y-auto pr-0.5">
                   {([
                     {
                       kind: 'speed' as UpgradeKind,
-                      title: 'Energy Drink Duration',
-                      desc: 'Turbo speed, 2x score & 2-hit energy shield (1st slows, 2nd drains)',
+                      title: 'Energy Drink',
+                      desc: 'Turbo speed, bonus score & 2-hit shield',
                       accent: 'text-cyan-300',
                       bar: 'bg-cyan-400',
                       icon: <Zap className="h-5 w-5 text-cyan-300 fill-cyan-300" aria-hidden="true" />,
                     },
                     {
                       kind: 'magnet' as UpgradeKind,
-                      title: 'Coin Magnet Duration',
+                      title: 'Coin Magnet',
                       desc: 'Pulls gold coins smoothly from every lane',
                       accent: 'text-rose-300',
                       bar: 'bg-rose-400',
                       icon: <Magnet className="h-5 w-5 text-rose-300" aria-hidden="true" />,
+                    },
+                    {
+                      kind: 'freeze' as UpgradeKind,
+                      title: 'Time Freeze',
+                      desc: 'Slows the road & Trotros on fast levels',
+                      accent: 'text-sky-300',
+                      bar: 'bg-sky-400',
+                      icon: <Snowflake className="h-5 w-5 text-sky-300" aria-hidden="true" />,
                     },
                   ]).map((item) => {
                     const level = upgradesState[item.kind];
@@ -1119,6 +1175,14 @@ function CampusRunnerApp() {
                     const isUnlocked = hud.unlockedSkins.includes(skin.id);
                     const isEquipped = hud.selectedSkin === skin.id;
                     const canAfford = hud.bankedCoins >= skin.cost;
+                    const rarityClass =
+                      skin.rarity === 'Legendary'
+                        ? 'text-amber-300'
+                        : skin.rarity === 'Epic'
+                          ? 'text-violet-300'
+                          : skin.rarity === 'Rare'
+                            ? 'text-sky-300'
+                            : 'text-slate-400';
 
                     return (
                       <div
@@ -1126,7 +1190,9 @@ function CampusRunnerApp() {
                         className={`flex flex-col justify-between rounded-xl border p-3 transition-colors ${
                           isEquipped
                             ? 'border-emerald-400 bg-emerald-950/40'
-                            : 'border-white/10 bg-slate-900/90'
+                            : skin.rarity === 'Legendary'
+                              ? 'border-amber-400/40 bg-slate-900/95'
+                              : 'border-white/10 bg-slate-900/90'
                         }`}
                       >
                         <div>
@@ -1147,9 +1213,9 @@ function CampusRunnerApp() {
                                 Equipped
                               </span>
                             ) : !isUnlocked ? (
-                              <span className="inline-flex items-center gap-1 font-score text-xs font-bold text-amber-300">
+                              <span className="inline-flex items-center gap-1 font-score text-xs font-bold text-amber-300 tabular-nums">
                                 <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-                                {skin.cost}
+                                {skin.cost.toLocaleString()}
                               </span>
                             ) : (
                               <span className="text-[11px] font-semibold text-slate-400">
@@ -1158,16 +1224,19 @@ function CampusRunnerApp() {
                             )}
                           </div>
 
-                          <div className="mt-2 flex items-center gap-1.5 font-display text-sm font-bold text-white leading-tight">
-                            <span>{skin.name}</span>
-                            {skin.badge && (
-                              <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
-                                {skin.badge}
-                              </span>
-                            )}
+                          <div className="mt-2 flex items-center justify-between gap-1.5">
+                            <span className="font-display text-sm font-bold text-white leading-tight truncate">
+                              {skin.name}
+                            </span>
+                            <span className={`text-[10px] font-bold uppercase tracking-wide shrink-0 ${rarityClass}`}>
+                              {skin.badge ?? skin.rarity}
+                            </span>
                           </div>
                           <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
                             {skin.subtitle}
+                          </div>
+                          <div className={`mt-1 text-[11px] font-semibold ${skin.scoreMultiplier > 1 ? 'text-emerald-300' : 'text-slate-500'}`}>
+                            {skin.perkLabel}
                           </div>
                         </div>
 
@@ -1192,7 +1261,7 @@ function CampusRunnerApp() {
                           ) : (
                             <>
                               <Lock className="h-3 w-3" aria-hidden="true" />
-                              Unlock · {skin.cost}
+                              Unlock · {skin.cost.toLocaleString()}
                             </>
                           )}
                         </button>

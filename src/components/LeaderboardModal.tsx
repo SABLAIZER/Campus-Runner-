@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Crown, LogIn, RefreshCw, Trophy, X } from 'lucide-react';
-import { fetchGlobalLeaderboard, LeaderboardEntry } from '../game/leaderboard';
+import { LeaderboardEntry, subscribeGlobalLeaderboard } from '../game/leaderboard';
 import { CHARACTER_SKINS } from '../game/skins';
 
 interface LeaderboardModalProps {
@@ -21,34 +21,43 @@ export function LeaderboardModal({
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
 
-  const loadBoard = async () => {
+  useEffect(() => {
     setLoading(true);
     setError(null);
-    try {
-      const rows = await fetchGlobalLeaderboard(25);
-      setEntries(rows);
-    } catch (err) {
-      console.error('Leaderboard load error:', err);
-      const raw = err instanceof Error ? err.message : String(err);
-      if (/Quota exceeded/i.test(raw)) {
-        setError('Leaderboard daily quota reached. Please check back tomorrow.');
-      } else if (/offline|unavailable|network/i.test(raw)) {
-        setError('You appear offline. Check your connection and try again.');
-      } else if (/permission|insufficient/i.test(raw)) {
-        setError('Rankings are temporarily blocked by database rules. Please try again shortly.');
-      } else {
-        setError('Could not load rankings right now. Please try again.');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  useEffect(() => {
-    void loadBoard();
-  }, []);
+    const unsubscribe = subscribeGlobalLeaderboard(
+      25,
+      (rows) => {
+        setEntries(rows);
+        setLoading(false);
+        setError(null);
+      },
+      (err) => {
+        console.error('Leaderboard live error:', err);
+        const raw = err instanceof Error ? err.message : String(err);
+        if (/Quota exceeded/i.test(raw)) {
+          setError('Leaderboard daily quota reached. Please check back tomorrow.');
+        } else if (/offline|unavailable|network/i.test(raw)) {
+          setError('You appear offline. Check your connection and try again.');
+        } else if (/permission|insufficient/i.test(raw)) {
+          setError('Rankings are temporarily blocked by database rules. Please try again shortly.');
+        } else {
+          setError('Could not load rankings right now. Please try again.');
+        }
+        setLoading(false);
+      },
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [refreshNonce]);
+
+  const myRankIndex = currentUid ? entries.findIndex((e) => e.uid === currentUid) : -1;
+  const myRank = myRankIndex >= 0 ? myRankIndex + 1 : null;
 
   return (
     <div
@@ -68,16 +77,19 @@ export function LeaderboardModal({
               <h2 id="leaderboard-title" className="font-display text-lg font-extrabold text-white leading-tight">
                 Global Leaderboard
               </h2>
-              <p className="text-xs text-slate-400">Top 25 campus runners worldwide</p>
+              <p className="flex items-center gap-1.5 text-xs text-slate-400">
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+                Live Top 25 rankings · updates automatically
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void loadBoard()}
+              onClick={() => setRefreshNonce((n) => n + 1)}
               disabled={loading}
-              aria-label="Refresh leaderboard"
+              aria-label="Reconnect live leaderboard"
               className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-slate-900 text-slate-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -92,6 +104,18 @@ export function LeaderboardModal({
             </button>
           </div>
         </div>
+
+        {/* My rank summary when ranked */}
+        {myRank !== null && !loading && !error && (
+          <div className="flex items-center justify-between border-b border-emerald-400/20 bg-emerald-950/35 px-5 py-2.5 text-xs">
+            <span className="font-semibold text-emerald-200">
+              {myRank === 1 ? 'You hold the #1 global spot!' : `You are currently ranked #${myRank}`}
+            </span>
+            <span className="font-score font-bold text-amber-300 tabular-nums">
+              {entries[myRankIndex].bestScore.toLocaleString()} PTS
+            </span>
+          </div>
+        )}
 
         {/* Guest banner */}
         {isGuest && (
@@ -114,14 +138,14 @@ export function LeaderboardModal({
         <div className="flex-1 overflow-y-auto px-4 py-3">
           {loading ? (
             <div className="py-12 text-center text-sm font-medium text-slate-400">
-              Loading rankings...
+              Connecting to live rankings...
             </div>
           ) : error ? (
             <div className="py-10 text-center">
               <p className="text-sm text-rose-300">{error}</p>
               <button
                 type="button"
-                onClick={() => void loadBoard()}
+                onClick={() => setRefreshNonce((n) => n + 1)}
                 className="mt-4 inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700 cursor-pointer"
               >
                 Try Again
@@ -198,7 +222,7 @@ export function LeaderboardModal({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="font-score text-base font-bold text-amber-300">
+                      <div className="font-score text-base font-bold text-amber-300 tabular-nums">
                         {entry.bestScore.toLocaleString()}
                       </div>
                       <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">

@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -78,6 +79,40 @@ export async function fetchGlobalLeaderboard(maxRows = 25): Promise<LeaderboardE
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, LEADERBOARD_COLLECTION);
   }
+}
+
+export function subscribeGlobalLeaderboard(
+  maxRows: number,
+  onData: (entries: LeaderboardEntry[]) => void,
+  onError: (err: unknown) => void,
+): () => void {
+  const safeLimit = Math.max(1, Math.min(25, Math.floor(maxRows)));
+  const q = query(
+    collection(db, LEADERBOARD_COLLECTION),
+    where('bestScore', '>=', 0),
+    orderBy('bestScore', 'desc'),
+    limit(safeLimit),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const entries: LeaderboardEntry[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data();
+        entries.push({
+          uid: typeof data.uid === 'string' ? data.uid : docSnap.id,
+          displayName: sanitizeDisplayName(data.displayName),
+          photoURL: sanitizePhotoURL(data.photoURL),
+          bestScore: clampScore(Number(data.bestScore) || 0),
+          selectedSkin: sanitizeSkin(data.selectedSkin),
+        });
+      });
+      onData(entries);
+    },
+    (error) => {
+      onError(error);
+    },
+  );
 }
 
 export async function publishLeaderboardScore(

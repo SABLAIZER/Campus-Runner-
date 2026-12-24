@@ -1,8 +1,9 @@
-export type UpgradeKind = 'speed' | 'magnet';
+export type UpgradeKind = 'speed' | 'magnet' | 'freeze';
 
 export interface PowerUpUpgradeState {
   speed: number; // 1..5
   magnet: number; // 1..5
+  freeze: number; // 1..5
 }
 
 export const MAX_UPGRADE_LEVEL = 5;
@@ -10,6 +11,7 @@ export const UPGRADE_COSTS = [0, 50, 100, 175, 275] as const; // index = current
 
 export const SPEED_DURATIONS = [7.0, 9.0, 11.0, 13.0, 15.0] as const;
 export const MAGNET_DURATIONS = [10.0, 12.5, 15.0, 17.5, 20.0] as const;
+export const FREEZE_DURATIONS = [7.0, 9.0, 11.0, 13.0, 15.0] as const;
 
 export type MissionMetric = 'coins' | 'score' | 'powerups' | 'seconds' | 'runs' | 'combo';
 
@@ -89,7 +91,7 @@ function pickDailyMissions(dateKey: string): DailyMission[] {
 }
 
 export function loadPowerUpUpgrades(): PowerUpUpgradeState {
-  const fallback: PowerUpUpgradeState = { speed: 1, magnet: 1 };
+  const fallback: PowerUpUpgradeState = { speed: 1, magnet: 1, freeze: 1 };
   try {
     const raw = localStorage.getItem(UPGRADES_KEY);
     if (!raw) return fallback;
@@ -98,7 +100,11 @@ export function loadPowerUpUpgrades(): PowerUpUpgradeState {
       const n = Math.floor(Number(v) || 1);
       return Math.max(1, Math.min(MAX_UPGRADE_LEVEL, n));
     };
-    return { speed: clamp(parsed.speed), magnet: clamp(parsed.magnet) };
+    return {
+      speed: clamp(parsed.speed),
+      magnet: clamp(parsed.magnet),
+      freeze: clamp(parsed.freeze),
+    };
   } catch {
     return fallback;
   }
@@ -119,7 +125,9 @@ export function getUpgradeCost(currentLevel: number): number | null {
 
 export function getPowerUpDuration(kind: UpgradeKind, level?: number): number {
   const lv = Math.max(1, Math.min(MAX_UPGRADE_LEVEL, level ?? loadPowerUpUpgrades()[kind]));
-  return kind === 'speed' ? SPEED_DURATIONS[lv - 1] : MAGNET_DURATIONS[lv - 1];
+  if (kind === 'speed') return SPEED_DURATIONS[lv - 1];
+  if (kind === 'magnet') return MAGNET_DURATIONS[lv - 1];
+  return FREEZE_DURATIONS[lv - 1];
 }
 
 export function loadDailyMissions(): DailyMissionsState {

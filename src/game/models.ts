@@ -2142,6 +2142,149 @@ export function createCoinMagnetCollectible(): THREE.Group {
   return group;
 }
 
+export function createTimeFreezeCollectible(): THREE.Group {
+  const group = new THREE.Group();
+
+  const iceMat = new THREE.MeshPhysicalMaterial({
+    color: 0x38bdf8,
+    metalness: 0.25,
+    roughness: 0.14,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.42,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const capMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    metalness: 0.85,
+    roughness: 0.18,
+    emissive: 0x7dd3fc,
+    emissiveIntensity: 0.25,
+  });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.72,
+  });
+
+  // Top & bottom hourglass crystal cones
+  const topCone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.44, 6), iceMat);
+  topCone.rotation.x = Math.PI;
+  topCone.position.y = 0.2;
+  topCone.castShadow = true;
+  group.add(topCone);
+
+  const botCone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.44, 6), iceMat);
+  botCone.position.y = -0.2;
+  botCone.castShadow = true;
+  group.add(botCone);
+
+  // Metallic chrono end-caps
+  for (const sy of [-0.43, 0.43]) {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.06, 6), capMat);
+    cap.position.y = sy;
+    cap.castShadow = true;
+    group.add(cap);
+  }
+
+  // Orbiting frost rings
+  const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.025, 10, 28), ringMat);
+  ringA.rotation.x = Math.PI / 2.6;
+  ringA.rotation.y = 0.35;
+  group.add(ringA);
+
+  const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.02, 8, 24), ringMat);
+  ringB.rotation.x = Math.PI / 3;
+  ringB.rotation.y = -0.9;
+  group.add(ringB);
+
+  // Frost diamond core
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.11, 0),
+    new THREE.MeshBasicMaterial({ color: 0xf0f9ff }),
+  );
+  group.add(core);
+
+  return group;
+}
+
+export function createGiftBoxCollectible(): THREE.Group {
+  const group = new THREE.Group();
+
+  const boxMat = new THREE.MeshPhysicalMaterial({
+    color: 0x10b981,
+    metalness: 0.25,
+    roughness: 0.26,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.14,
+    emissive: 0x047857,
+    emissiveIntensity: 0.28,
+  });
+  const lidMat = new THREE.MeshPhysicalMaterial({
+    color: 0x34d399,
+    metalness: 0.25,
+    roughness: 0.24,
+    clearcoat: 0.9,
+    emissive: 0x059669,
+    emissiveIntensity: 0.26,
+  });
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    metalness: 0.72,
+    roughness: 0.22,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.36,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.65,
+  });
+
+  // Main cube body
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.56, 0.66), boxMat);
+  body.position.y = -0.06;
+  body.castShadow = true;
+  group.add(body);
+
+  // Slightly wider gift lid
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.16, 0.74), lidMat);
+  lid.position.y = 0.28;
+  lid.castShadow = true;
+  group.add(lid);
+
+  // Crossed gold satin ribbons
+  const ribX = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.74, 0.13), ribbonMat);
+  ribX.position.y = 0.0;
+  group.add(ribX);
+
+  const ribZ = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.74, 0.76), ribbonMat);
+  ribZ.position.y = 0.0;
+  group.add(ribZ);
+
+  // Festive bow loops on top
+  for (const angle of [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2]) {
+    const loop = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.04, 8, 16), ribbonMat);
+    loop.position.set(Math.cos(angle) * 0.12, 0.44, Math.sin(angle) * 0.12);
+    loop.rotation.y = -angle;
+    loop.rotation.x = 0.55;
+    group.add(loop);
+  }
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), ribbonMat);
+  knot.position.y = 0.41;
+  group.add(knot);
+
+  // Golden surprise halo ring below the gift
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.025, 10, 28), glowMat);
+  halo.rotation.x = Math.PI / 2;
+  halo.position.y = -0.34;
+  group.add(halo);
+
+  return group;
+}
+
 // ---------- UNIVERSITY OF GHANA CAMPUS ARCHITECTURE ----------
 
 export function createAkuafoHall(textures: TextureBundle): THREE.Group {
