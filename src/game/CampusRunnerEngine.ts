@@ -56,6 +56,14 @@ export interface RunFinishedSummary {
   selectedSkin: SkinId;
 }
 
+export interface ActivePowerUpHud {
+  kind: PowerUpKind;
+  remaining: number;
+  duration: number;
+  charges?: number;
+  maxCharges?: number;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   paused: boolean;
@@ -71,8 +79,8 @@ export interface HudSnapshot {
   currentCampus: string | null;
   eventBanner: string | null;
   pickupToast: { id: number; text: string; color: 'gold' | 'green' | 'blue' | 'red' } | null;
-  heldPowerUp: PowerUpKind | null;
-  activePowerUp: { kind: PowerUpKind; remaining: number; duration: number } | null;
+  heldPowerUps: PowerUpKind[];
+  activePowerUps: ActivePowerUpHud[];
   coinCombo: number;
   maxCombo: number;
   timeOfDayLabel: string;
@@ -129,21 +137,25 @@ interface BurstParticle {
 const LANE_X = [-2.6, 0, 2.6] as const;
 const CHUNK_LEN = 24;
 const CHUNK_COUNT = 7;
-const BASE_SPEED = 14.5;
-const SPEED_STEP = 3.2;
-const MAX_SPEED = 34;
+const BASE_SPEED = 16.8;
+const SPEED_STEP = 3.8;
+const MAX_SPEED = 39;
+const LEVEL_INTERVAL_SECONDS = 26;
 const GRAVITY = -36;
 const JUMP_VELOCITY = 13.8;
 const SLIDE_DURATION = 0.68;
 const BEST_SCORE_KEY = 'campus_runner_best_score_v1';
 const SPEED_BOOST_EXTRA = 12.0;
+const SPEED_BOOST_SLOWED_EXTRA = 4.2;
+const SPEED_BOOST_MAX_CHARGES = 2;
+const MAX_HELD_POWERUPS = 3;
 const COIN_MAGNET_RANGE = 20.0;
 const DOUBLE_TAP_MS = 340;
 const TAP_MAX_MOVE = 18;
 const DAY_CYCLE_DURATION = 96;
 const COMBO_DECAY_SECONDS = 1.65;
 const MAX_COIN_COMBO = 5;
-const MOVING_TROTRO_EXTRA_SPEED = 10.5;
+const MOVING_TROTRO_EXTRA_SPEED = 12.5;
 
 const CAMPUS_ZONES: {
   name: string;
@@ -213,7 +225,13 @@ const _lookTarget = new THREE.Vector3();
 const _tmpColorA = new THREE.Color();
 const _tmpColorB = new THREE.Color();
 
+function detectMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent);
+}
+
 function detectSoftwareWebGL(): boolean {
+  if (detectMobileDevice()) return false;
   try {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
@@ -228,12 +246,34 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+function disposeObject3D(root: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      if (obj.geometry) geometries.add(obj.geometry);
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) {
+          if (m) materials.add(m);
+        }
+      } else if (obj.material) {
+        materials.add(obj.material);
+      }
+    }
+  });
+  for (const g of geometries) g.dispose();
+  for (const m of materials) m.dispose();
+}
+
 export class CampusRunnerEngine {
   private container: HTMLElement;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
   private onContextLostCallback?: () => void;
+  private onContextRestoredCallback?: () => void;
 
+  private isMobile: boolean;
   private isSoftwareGl: boolean;
+  private contextLost = false;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -324,10 +364,9 @@ export class CampusRunnerEngine {
   private wavesSincePowerUp = 1;
 
   // Power-Ups, Combo, Juice & Day-Night Cycle
-  private heldPowerUp: PowerUpKind | null = null;
-  private activePowerUp: PowerUpKind | null = null;
-  private activePowerUpTimer = 0;
-  private activePowerUpDuration = 0;
+  private heldPowerUps: PowerUpKind[] = [];
+  private activeSpeed: { remaining: number; duration: number; charges: number } | null = null;
+  private activeMagnet: { remaining: number; duration: number } | null = null;
   private speedTrailTimer = 0;
   private speedAuraRing!: THREE.Mesh;
   private magnetAuraRing!: THREE.Mesh;
@@ -370,15 +409,19 @@ export class CampusRunnerEngine {
   private handlePointerMoveBound: (e: PointerEvent) => void;
   private handlePointerUpBound: () => void;
   private handleContextLostBound: (e: Event) => void;
+  private handleContextRestoredBound: () => void;
+  private handleVisibilityChangeBound: () => void;
 
   constructor(
     container: HTMLElement,
     onHudUpdate: (snapshot: HudSnapshot) => void,
     onContextLost?: () => void,
+    onContextRestored?: () => void,
   ) {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
     this.onContextLostCallback = onContextLost;
+    this.onContextRestoredCallback = onContextRestored;
 
     try {
       const saved = localStorage.getItem(BEST_SCORE_KEY);
@@ -392,18 +435,20 @@ export class CampusRunnerEngine {
     this.unlockedSkins = skinSave.unlockedSkins;
     this.selectedSkin = skinSave.selectedSkin;
 
+    this.isMobile = detectMobileDevice();
     this.isSoftwareGl = detectSoftwareWebGL();
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
+      antialias: !this.isSoftwareGl && !this.isMobile,
+      powerPreference: this.isMobile ? 'default' : 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -588,8 +633,9 @@ export class CampusRunnerEngine {
     this.sunLight = new THREE.DirectionalLight(0xffe4b3, 2.25);
     this.sunLight.position.set(18, 17, -14);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    const shadowSize = this.isMobile ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.width = shadowSize;
+    this.sunLight.shadow.mapSize.height = shadowSize;
     this.sunLight.shadow.radius = 3.2;
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 92;
@@ -656,11 +702,30 @@ export class CampusRunnerEngine {
     this.handlePointerUpBound = this.onPointerUp.bind(this);
     this.handleContextLostBound = (e: Event) => {
       e.preventDefault();
+      this.contextLost = true;
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      if (this.phase === 'playing' && !this.paused) {
+        this.setPaused(true);
+      }
       this.onContextLostCallback?.();
+    };
+    this.handleContextRestoredBound = () => {
+      if (this.disposed) return;
+      this.contextLost = false;
+      this.lastTime = performance.now();
+      this.onContextRestoredCallback?.();
+      this.scheduleNextFrame();
+    };
+    this.handleVisibilityChangeBound = () => {
+      if (document.hidden && this.phase === 'playing' && !this.paused) {
+        this.setPaused(true);
+      }
     };
 
     window.addEventListener('resize', this.handleResizeBound);
     window.addEventListener('keydown', this.handleKeyDownBound);
+    document.addEventListener('visibilitychange', this.handleVisibilityChangeBound);
     const canvas = this.renderer.domElement;
     canvas.addEventListener('touchstart', this.handleTouchStartBound, { passive: true });
     canvas.addEventListener('touchmove', this.handleTouchMoveBound, { passive: false });
@@ -669,6 +734,7 @@ export class CampusRunnerEngine {
     canvas.addEventListener('pointermove', this.handlePointerMoveBound);
     canvas.addEventListener('pointerup', this.handlePointerUpBound);
     canvas.addEventListener('webglcontextlost', this.handleContextLostBound);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestoredBound);
 
     this.pushHud(true);
     this.lastTime = performance.now();
@@ -1004,16 +1070,7 @@ export class CampusRunnerEngine {
     const pos = this.player.root.position.clone();
     const rot = this.player.root.rotation.clone();
     this.scene.remove(this.player.root);
-    this.player.root.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry?.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material?.dispose();
-        }
-      }
-    });
+    disposeObject3D(this.player.root);
 
     this.player = createPlayerRig(this.textures, skinId);
     this.player.root.position.copy(pos);
@@ -1060,15 +1117,22 @@ export class CampusRunnerEngine {
   }
 
   private resetRunState(): void {
-    // Clear dynamic obstacles & collectibles
-    for (const obs of this.obstacles) this.scene.remove(obs.mesh);
+    // Clear & dispose dynamic obstacles & collectibles to prevent GPU memory leaks
+    for (const obs of this.obstacles) {
+      this.scene.remove(obs.mesh);
+      disposeObject3D(obs.mesh);
+    }
     this.obstacles = [];
-    for (const col of this.collectibles) this.scene.remove(col.mesh);
+    for (const col of this.collectibles) {
+      this.scene.remove(col.mesh);
+      disposeObject3D(col.mesh);
+    }
     this.collectibles = [];
     for (const p of this.particles) this.scene.remove(p.mesh);
     this.particles = [];
     for (const g of this.campusGates) {
       this.scene.remove(g.mesh);
+      disposeObject3D(g.mesh);
       g.tex.dispose();
     }
     this.campusGates = [];
@@ -1105,10 +1169,9 @@ export class CampusRunnerEngine {
     this.nextSpawnZ = -34;
     this.wavesSinceWater = 0;
     this.wavesSincePowerUp = 1;
-    this.heldPowerUp = null;
-    this.activePowerUp = null;
-    this.activePowerUpTimer = 0;
-    this.activePowerUpDuration = 0;
+    this.heldPowerUps = [];
+    this.activeSpeed = null;
+    this.activeMagnet = null;
     this.speedTrailTimer = 0;
     this.speedAuraRing.visible = false;
     this.magnetAuraRing.visible = false;
@@ -1211,15 +1274,21 @@ export class CampusRunnerEngine {
     }
   }
 
-  public activateHeldPowerUp(): boolean {
+  public activateHeldPowerUp(index?: number): boolean {
     if (this.authLocked || this.phase !== 'playing' || this.paused) return false;
-    if (!this.heldPowerUp) return false;
+    if (this.heldPowerUps.length === 0) return false;
 
-    const kind = this.heldPowerUp;
-    this.heldPowerUp = null;
-    this.activePowerUp = kind;
-    this.activePowerUpDuration = getPowerUpDuration(kind);
-    this.activePowerUpTimer = this.activePowerUpDuration;
+    let pickIdx = index ?? -1;
+    if (pickIdx < 0 || pickIdx >= this.heldPowerUps.length) {
+      // Prefer activating a power-up type that isn't already running so players can combine Speed + Magnet
+      const inactiveIdx = this.heldPowerUps.findIndex((p) =>
+        p === 'speed' ? this.activeSpeed === null : this.activeMagnet === null,
+      );
+      pickIdx = inactiveIdx >= 0 ? inactiveIdx : 0;
+    }
+
+    const [kind] = this.heldPowerUps.splice(pickIdx, 1);
+    const baseDuration = getPowerUpDuration(kind);
     this.speedTrailTimer = 0;
     this.powerUpsUsed += 1;
 
@@ -1227,15 +1296,45 @@ export class CampusRunnerEngine {
     soundEngine.playPowerUpActivate(kind);
 
     if (kind === 'speed') {
+      if (this.activeSpeed) {
+        const nextRemaining = Math.min(baseDuration * 1.6, this.activeSpeed.remaining + baseDuration * 0.75);
+        this.activeSpeed = {
+          remaining: nextRemaining,
+          duration: Math.max(this.activeSpeed.duration, nextRemaining),
+          charges: SPEED_BOOST_MAX_CHARGES,
+        };
+        this.triggerToast('SPEED RECHARGED!', 'blue');
+        this.triggerBanner('ENERGY FULL! 2-HIT SHIELD RESTORED!');
+      } else {
+        this.activeSpeed = {
+          remaining: baseDuration,
+          duration: baseDuration,
+          charges: SPEED_BOOST_MAX_CHARGES,
+        };
+        this.triggerToast('SPEED BOOST!', 'blue');
+        this.triggerBanner('TURBO BOOST! 2-HIT ENERGY SHIELD!');
+      }
       this.shakeTimer = 0.22;
       this.lecturerCloseTimer = 0;
       this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'blue', 18);
-      this.triggerToast('SPEED BOOST!', 'blue');
-      this.triggerBanner('TURBO BOOST! SMASH THROUGH!');
     } else {
+      if (this.activeMagnet) {
+        const nextRemaining = Math.min(baseDuration * 1.6, this.activeMagnet.remaining + baseDuration * 0.75);
+        this.activeMagnet = {
+          remaining: nextRemaining,
+          duration: Math.max(this.activeMagnet.duration, nextRemaining),
+        };
+        this.triggerToast('MAGNET EXTENDED!', 'gold');
+        this.triggerBanner('COIN MAGNET EXTENDED!');
+      } else {
+        this.activeMagnet = {
+          remaining: baseDuration,
+          duration: baseDuration,
+        };
+        this.triggerToast('COIN MAGNET!', 'gold');
+        this.triggerBanner('COIN MAGNET ACTIVE!');
+      }
       this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'gold', 18);
-      this.triggerToast('COIN MAGNET!', 'gold');
-      this.triggerBanner('COIN MAGNET ACTIVE!');
     }
 
     this.pushHud(true);
@@ -1338,7 +1437,7 @@ export class CampusRunnerEngine {
     const patternRoll = Math.random();
     const types: ObstacleKind[] = ['trotro', 'wooden_barrier', 'pothole', 'low_barrier'];
 
-    if (patternRoll < 0.36) {
+    if (patternRoll < 0.26) {
       // Single obstacle in 1 lane + coin line in another lane
       const obsLane = lanes[0];
       const kind = types[Math.floor(Math.random() * types.length)];
@@ -1349,7 +1448,7 @@ export class CampusRunnerEngine {
 
       // Maybe Past Questions or Pure Water in lane 2
       this.maybeSpawnSpecialCollectible(lanes[2], z);
-    } else if (patternRoll < 0.72) {
+    } else if (patternRoll < 0.68) {
       // Two obstacles leaving 1 guaranteed safe / contrasting lane
       const kind1 = types[Math.floor(Math.random() * types.length)];
       let kind2 = types[Math.floor(Math.random() * types.length)];
@@ -1394,7 +1493,7 @@ export class CampusRunnerEngine {
       case 'trotro': {
         mesh = createTrotroObstacle(this.textures);
         const alreadyMovingNearby = this.obstacles.some((o) => o.moving && o.z < -45);
-        if (this.elapsedSeconds >= 8 && !alreadyMovingNearby && Math.random() < 0.45) {
+        if (this.elapsedSeconds >= 5 && !alreadyMovingNearby && Math.random() < 0.55) {
           moving = true;
           extraSpeed = MOVING_TROTRO_EXTRA_SPEED;
           const headlightMat = mesh.userData.headlightMat as THREE.MeshStandardMaterial | undefined;
@@ -1495,7 +1594,12 @@ export class CampusRunnerEngine {
             ? this.bluePartMat
             : this.redPartMat;
 
+    const maxParticles = this.isMobile ? 60 : 95;
     for (let i = 0; i < count; i++) {
+      if (this.particles.length >= maxParticles) {
+        const oldest = this.particles.shift();
+        if (oldest) this.scene.remove(oldest.mesh);
+      }
       const mesh = new THREE.Mesh(this.particleGeo, mat);
       mesh.position.set(x, y, z);
       this.scene.add(mesh);
@@ -1524,7 +1628,7 @@ export class CampusRunnerEngine {
   // ---------- UPDATE LOOP ----------
 
   private scheduleNextFrame(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) return;
     if (this.isSoftwareGl) {
       this.afterDraw(() => this.tick());
     } else {
@@ -1538,7 +1642,7 @@ export class CampusRunnerEngine {
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
-        if (this.disposed) return;
+        if (this.disposed || this.contextLost) return;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
           this.frameId = window.setTimeout(poll, 5);
@@ -1554,7 +1658,7 @@ export class CampusRunnerEngine {
   }
 
   private tick(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) return;
     const now = performance.now();
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
@@ -1643,8 +1747,8 @@ export class CampusRunnerEngine {
       }
     }
 
-    // Speed increases & enter new campus every 30 seconds!
-    const newLevel = 1 + Math.floor(this.elapsedSeconds / 30);
+    // Speed increases & enter new campus every 26 seconds!
+    const newLevel = 1 + Math.floor(this.elapsedSeconds / LEVEL_INTERVAL_SECONDS);
     if (newLevel > this.speedLevel) {
       this.speedLevel = newLevel;
       this.currentSpeed = Math.min(MAX_SPEED, BASE_SPEED + (this.speedLevel - 1) * SPEED_STEP);
@@ -1678,29 +1782,36 @@ export class CampusRunnerEngine {
       }
     }
 
-    // Update active power-up timer
-    if (this.activePowerUp && this.activePowerUpTimer > 0) {
-      this.activePowerUpTimer -= dt;
-      if (this.activePowerUpTimer <= 0) {
-        const finished = this.activePowerUp;
-        this.activePowerUp = null;
-        this.activePowerUpTimer = 0;
-        this.activePowerUpDuration = 0;
+    // Update active power-up timers (Speed Boost and Coin Magnet can run together!)
+    if (this.activeSpeed) {
+      this.activeSpeed.remaining -= dt;
+      if (this.activeSpeed.remaining <= 0) {
+        this.activeSpeed = null;
         this.speedAuraRing.visible = false;
+        this.invulnTimer = Math.max(this.invulnTimer, 0.9);
+        soundEngine.playPowerUpEnd();
+        this.pushHud(true);
+      }
+    }
+    if (this.activeMagnet) {
+      this.activeMagnet.remaining -= dt;
+      if (this.activeMagnet.remaining <= 0) {
+        this.activeMagnet = null;
         this.magnetAuraRing.visible = false;
-        if (finished === 'speed') {
-          this.invulnTimer = Math.max(this.invulnTimer, 1.2);
-        }
         soundEngine.playPowerUpEnd();
         this.pushHud(true);
       }
     }
 
-    const isSpeedBoost = this.activePowerUp === 'speed';
-    const isMagnet = this.activePowerUp === 'magnet';
-    const effectiveSpeed = isSpeedBoost
-      ? Math.min(46, this.currentSpeed + SPEED_BOOST_EXTRA)
-      : this.currentSpeed;
+    const isSpeedBoost = this.activeSpeed !== null;
+    const isSpeedSlowed = this.activeSpeed !== null && this.activeSpeed.charges <= 1;
+    const isMagnet = this.activeMagnet !== null;
+    const speedExtra = isSpeedBoost
+      ? isSpeedSlowed
+        ? SPEED_BOOST_SLOWED_EXTRA
+        : SPEED_BOOST_EXTRA
+      : 0;
+    const effectiveSpeed = Math.min(48, this.currentSpeed + speedExtra);
 
     // Passive distance score (2x during Speed Boost!)
     this.distanceScoreAcc += dt * (effectiveSpeed * (isSpeedBoost ? 1.5 : 0.75));
@@ -1734,12 +1845,14 @@ export class CampusRunnerEngine {
     this.speedAuraRing.visible = isSpeedBoost;
     if (isSpeedBoost) {
       this.speedAuraRing.position.set(this.playerX, this.playerY + 0.85, 0);
-      const pulse = 1 + Math.sin(timeSec * 14) * 0.1;
+      const auraMat = this.speedAuraRing.material as THREE.MeshBasicMaterial;
+      auraMat.color.setHex(isSpeedSlowed ? 0xf59e0b : 0x22d3ee);
+      const pulse = 1 + Math.sin(timeSec * (isSpeedSlowed ? 8 : 14)) * 0.1;
       this.speedAuraRing.scale.set(pulse, pulse, 1);
       this.speedTrailTimer -= dt;
       if (this.speedTrailTimer <= 0) {
-        this.speedTrailTimer = 0.065;
-        this.spawnBurst(this.playerX, this.playerY + 0.65, 0.25, 'blue', 2);
+        this.speedTrailTimer = isSpeedSlowed ? 0.13 : 0.065;
+        this.spawnBurst(this.playerX, this.playerY + 0.65, 0.25, isSpeedSlowed ? 'gold' : 'blue', 2);
       }
     }
     this.magnetAuraRing.visible = isMagnet;
@@ -1826,6 +1939,7 @@ export class CampusRunnerEngine {
 
       if (gate.z > 14) {
         this.scene.remove(gate.mesh);
+        disposeObject3D(gate.mesh);
         gate.tex.dispose();
         this.campusGates.splice(i, 1);
       }
@@ -1861,8 +1975,8 @@ export class CampusRunnerEngine {
     this.nextSpawnZ += moveZ;
     while (this.nextSpawnZ > -105) {
       this.spawnWave(this.nextSpawnZ);
-      const waveSpacing = Math.max(15.5, 19.5 - (this.speedLevel - 1) * 0.45);
-      this.nextSpawnZ -= waveSpacing + Math.random() * 4.5;
+      const waveSpacing = Math.max(13.8, 17.6 - (this.speedLevel - 1) * 0.55);
+      this.nextSpawnZ -= waveSpacing + Math.random() * 3.8;
     }
 
     // Update & check Obstacles
@@ -1912,13 +2026,43 @@ export class CampusRunnerEngine {
 
             if (collided) {
               obs.hit = true;
-              if (isSpeedBoost) {
-                // Smash harmlessly past obstacles during Speed Boost!
-                this.score += 15;
-                this.shakeTimer = 0.16;
-                this.hitStopTimer = 0.032;
-                this.spawnBurst(LANE_X[obs.lane], 1.1, obs.z, 'blue', 12);
-                obs.mesh.visible = false;
+              if (this.activeSpeed) {
+                // Energy Drink does NOT pass through obstacles:
+                // 1st hit slows you down & leaves 1 energy charge; 2nd hit drains energy completely back to normal speed.
+                this.coinCombo = 0;
+                this.coinComboTimer = 0;
+                if (this.activeSpeed.charges >= 2) {
+                  this.activeSpeed.charges = 1;
+                  this.invulnTimer = 0.95;
+                  this.shakeTimer = 0.28;
+                  this.hitStopTimer = 0.045;
+                  this.lecturerCloseTimer = Math.max(this.lecturerCloseTimer, 2.2);
+                  this.lecturer.root.visible = true;
+                  if (this.lecturer.root.position.z > 7.8) {
+                    this.lecturer.root.position.set(this.playerX * 0.85, 0, 7.8);
+                  }
+                  soundEngine.playHit();
+                  this.spawnBurst(this.playerX, this.playerY + 0.9, 0, 'gold', 12);
+                  this.triggerToast('ENERGY LOW! SLOWED', 'gold');
+                  this.triggerBanner('1 MORE HIT DRAINS YOUR BOOST!');
+                } else {
+                  this.activeSpeed = null;
+                  this.speedAuraRing.visible = false;
+                  this.invulnTimer = 1.15;
+                  this.shakeTimer = 0.34;
+                  this.hitStopTimer = 0.055;
+                  this.lecturerCloseTimer = Math.max(this.lecturerCloseTimer, 3.2);
+                  this.lecturer.root.visible = true;
+                  if (this.lecturer.root.position.z > 7.8) {
+                    this.lecturer.root.position.set(this.playerX * 0.85, 0, 7.8);
+                  }
+                  soundEngine.playHit();
+                  soundEngine.playPowerUpEnd();
+                  this.spawnBurst(this.playerX, this.playerY + 0.9, 0, 'red', 14);
+                  this.triggerToast('ENERGY DRAINED!', 'red');
+                  this.triggerBanner('BACK TO NORMAL SPEED!');
+                }
+                this.pushHud(true);
               } else {
                 this.handleObstacleHit();
               }
@@ -1929,6 +2073,7 @@ export class CampusRunnerEngine {
 
       if (obs.z > 14) {
         this.scene.remove(obs.mesh);
+        disposeObject3D(obs.mesh);
         this.obstacles.splice(i, 1);
       }
     }
@@ -1974,12 +2119,14 @@ export class CampusRunnerEngine {
         col.collected = true;
         this.handleCollectiblePickup(col);
         this.scene.remove(col.mesh);
+        disposeObject3D(col.mesh);
         this.collectibles.splice(i, 1);
         continue;
       }
 
       if (col.z > 12) {
         this.scene.remove(col.mesh);
+        disposeObject3D(col.mesh);
         this.collectibles.splice(i, 1);
       }
     }
@@ -2106,18 +2253,17 @@ export class CampusRunnerEngine {
       const label = powerKind === 'speed' ? 'SPEED BOOST' : 'COIN MAGNET';
       soundEngine.playPowerUpPickup();
       this.spawnBurst(LANE_X[col.lane], col.y, col.z, powerKind === 'speed' ? 'blue' : 'gold', 14);
-      if (this.heldPowerUp === powerKind) {
-        this.score += 40;
-        this.triggerToast(`${label} +40!`, powerKind === 'speed' ? 'blue' : 'gold');
-      } else if (this.heldPowerUp !== null) {
-        this.heldPowerUp = powerKind;
-        this.score += 25;
-        this.triggerToast(`SWAPPED: ${label}!`, powerKind === 'speed' ? 'blue' : 'gold');
+      if (this.heldPowerUps.length < MAX_HELD_POWERUPS) {
+        this.heldPowerUps.push(powerKind);
+        const count = this.heldPowerUps.length;
+        this.triggerToast(
+          count > 1 ? `ADDED ${label}! (${count}/${MAX_HELD_POWERUPS})` : `${label} READY!`,
+          powerKind === 'speed' ? 'blue' : 'gold',
+        );
         this.triggerBanner('DOUBLE-TAP TO ACTIVATE!');
       } else {
-        this.heldPowerUp = powerKind;
-        this.triggerToast(`${label} READY!`, powerKind === 'speed' ? 'blue' : 'gold');
-        this.triggerBanner('DOUBLE-TAP TO ACTIVATE!');
+        this.score += 40;
+        this.triggerToast(`BAG FULL · ${label} +40!`, powerKind === 'speed' ? 'blue' : 'gold');
       }
     }
     this.pushHud(true);
@@ -2402,14 +2548,29 @@ export class CampusRunnerEngine {
       currentCampus: this.currentCampus,
       eventBanner: this.eventBanner,
       pickupToast: toast,
-      heldPowerUp: this.heldPowerUp,
-      activePowerUp: this.activePowerUp
-        ? {
-            kind: this.activePowerUp,
-            remaining: Math.max(0, this.activePowerUpTimer),
-            duration: this.activePowerUpDuration,
-          }
-        : null,
+      heldPowerUps: [...this.heldPowerUps],
+      activePowerUps: [
+        ...(this.activeSpeed
+          ? [
+              {
+                kind: 'speed' as PowerUpKind,
+                remaining: Math.max(0, this.activeSpeed.remaining),
+                duration: this.activeSpeed.duration,
+                charges: this.activeSpeed.charges,
+                maxCharges: SPEED_BOOST_MAX_CHARGES,
+              },
+            ]
+          : []),
+        ...(this.activeMagnet
+          ? [
+              {
+                kind: 'magnet' as PowerUpKind,
+                remaining: Math.max(0, this.activeMagnet.remaining),
+                duration: this.activeMagnet.duration,
+              },
+            ]
+          : []),
+      ],
       coinCombo: this.coinCombo,
       maxCombo: this.maxCombo,
       timeOfDayLabel: this.timeOfDayLabel,
@@ -2423,7 +2584,8 @@ export class CampusRunnerEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
   }
 
   public dispose(): void {
@@ -2434,6 +2596,7 @@ export class CampusRunnerEngine {
 
     window.removeEventListener('resize', this.handleResizeBound);
     window.removeEventListener('keydown', this.handleKeyDownBound);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChangeBound);
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('touchstart', this.handleTouchStartBound);
     canvas.removeEventListener('touchmove', this.handleTouchMoveBound);
@@ -2442,6 +2605,7 @@ export class CampusRunnerEngine {
     canvas.removeEventListener('pointermove', this.handlePointerMoveBound);
     canvas.removeEventListener('pointerup', this.handlePointerUpBound);
     canvas.removeEventListener('webglcontextlost', this.handleContextLostBound);
+    canvas.removeEventListener('webglcontextrestored', this.handleContextRestoredBound);
 
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {

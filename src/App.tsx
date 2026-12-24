@@ -70,8 +70,8 @@ const INITIAL_HUD: HudSnapshot = {
   currentCampus: null,
   eventBanner: null,
   pickupToast: null,
-  heldPowerUp: null,
-  activePowerUp: null,
+  heldPowerUps: [],
+  activePowerUps: [],
   coinCombo: 0,
   maxCombo: 0,
   timeOfDayLabel: 'Golden Hour',
@@ -136,6 +136,7 @@ function CampusRunnerApp() {
         }
       },
       () => setContextLost(true),
+      () => setContextLost(false),
     );
     engine.setAuthLocked(true);
     engine.setSyncCallbacks({
@@ -274,8 +275,8 @@ function CampusRunnerApp() {
     engineRef.current?.togglePause();
   };
 
-  const handleActivatePowerUp = () => {
-    engineRef.current?.activateHeldPowerUp();
+  const handleActivatePowerUp = (index?: number) => {
+    engineRef.current?.activateHeldPowerUp(index);
   };
 
   const handleCloseAudioModal = () => {
@@ -467,7 +468,7 @@ function CampusRunnerApp() {
             <div className="font-score text-2xl sm:text-3xl font-bold leading-none text-white mt-0.5">
               {hud.score.toLocaleString()}
             </div>
-            <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-300 font-score">
+            <div className="mt-1.5 flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-300 font-score">
               <span>LVL {hud.speedLevel}</span>
               <span aria-hidden="true">·</span>
               <span>{formatTime(hud.elapsedSeconds)}</span>
@@ -565,101 +566,142 @@ function CampusRunnerApp() {
         </div>
       )}
 
-      {/* Active Power-Up Timer Bar */}
-      {hud.phase === 'playing' && hud.activePowerUp && (
-        <div className="pointer-events-none fixed top-5 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[240px]">
-          <div
-            className={`rounded-xl border bg-slate-950/90 px-3.5 py-2 shadow-xl ${
-              hud.activePowerUp.kind === 'speed'
-                ? 'border-cyan-400/50'
-                : 'border-rose-400/50'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
-              <span
-                className={`inline-flex items-center gap-1.5 ${
-                  hud.activePowerUp.kind === 'speed' ? 'text-cyan-300' : 'text-rose-300'
+      {/* Active Power-Up Timer Bars (Speed Boost & Coin Magnet can run together) */}
+      {hud.phase === 'playing' && hud.activePowerUps.length > 0 && (
+        <div className="pointer-events-none fixed top-5 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[244px] space-y-2">
+          {hud.activePowerUps.map((pu) => {
+            const isSpeed = pu.kind === 'speed';
+            const isSlowed = isSpeed && (pu.charges ?? 2) <= 1;
+            return (
+              <div
+                key={pu.kind}
+                className={`rounded-xl border bg-slate-950/90 px-3.5 py-2 shadow-xl ${
+                  isSpeed
+                    ? isSlowed
+                      ? 'border-amber-400/70'
+                      : 'border-cyan-400/55'
+                    : 'border-rose-400/55'
                 }`}
               >
-                {hud.activePowerUp.kind === 'speed' ? (
-                  <Zap className="h-3.5 w-3.5 fill-cyan-300" aria-hidden="true" />
-                ) : (
-                  <Magnet className="h-3.5 w-3.5" aria-hidden="true" />
+                <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+                  <span
+                    className={`inline-flex items-center gap-1.5 ${
+                      isSpeed
+                        ? isSlowed
+                          ? 'text-amber-300'
+                          : 'text-cyan-300'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {isSpeed ? (
+                      <Zap className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Magnet className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {isSpeed ? (isSlowed ? 'BOOST SLOWED' : 'SPEED BOOST') : 'COIN MAGNET'}
+                  </span>
+                  <span className="font-score text-white">{pu.remaining.toFixed(1)}s</span>
+                </div>
+
+                {isSpeed && pu.maxCharges && (
+                  <div className="mt-1.5 flex items-center gap-1.5" aria-label={`${pu.charges} of ${pu.maxCharges} energy charges left`}>
+                    {Array.from({ length: pu.maxCharges }).map((_, idx) => {
+                      const filled = idx < (pu.charges ?? 0);
+                      return (
+                        <span
+                          key={idx}
+                          className={`h-1.5 flex-1 rounded-full ${
+                            filled
+                              ? isSlowed
+                                ? 'bg-amber-400'
+                                : 'bg-cyan-300'
+                              : 'bg-slate-800'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
                 )}
-                {hud.activePowerUp.kind === 'speed' ? 'SPEED BOOST' : 'COIN MAGNET'}
-              </span>
-              <span className="font-score text-white">
-                {hud.activePowerUp.remaining.toFixed(1)}s
-              </span>
-            </div>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className={`h-full rounded-full transition-[width] duration-75 ${
-                  hud.activePowerUp.kind === 'speed'
-                    ? 'bg-gradient-to-r from-cyan-400 to-lime-300'
-                    : 'bg-gradient-to-r from-rose-500 to-amber-300'
-                }`}
-                style={{
-                  width: `${Math.max(
-                    0,
-                    Math.min(100, (hud.activePowerUp.remaining / hud.activePowerUp.duration) * 100),
-                  )}%`,
-                }}
-              />
-            </div>
-          </div>
+
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-75 ${
+                      isSpeed
+                        ? isSlowed
+                          ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
+                          : 'bg-gradient-to-r from-cyan-400 to-lime-300'
+                        : 'bg-gradient-to-r from-rose-500 to-amber-300'
+                    }`}
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (pu.remaining / pu.duration) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
-      {/* Held Power-Up Slot (Double-tap anywhere, press E/Shift, or click) */}
-      {hud.phase === 'playing' && hud.heldPowerUp && !hud.paused && (
-        <button
-          type="button"
-          onClick={handleActivatePowerUp}
-          aria-label={
-            hud.heldPowerUp === 'speed'
-              ? 'Activate Speed Boost (or double-tap screen)'
-              : 'Activate Coin Magnet (or double-tap screen)'
-          }
-          className={`fixed bottom-14 right-4 sm:right-6 z-20 flex items-center gap-3 rounded-2xl border px-4 py-3 text-left shadow-2xl active:scale-95 transition-transform cursor-pointer animate-pulse ${
-            hud.heldPowerUp === 'speed'
-              ? 'border-cyan-400/80 bg-slate-950/92'
-              : 'border-rose-400/80 bg-slate-950/92'
-          }`}
-        >
-          <span
-            className={`flex h-11 w-11 items-center justify-center rounded-xl shrink-0 ${
-              hud.heldPowerUp === 'speed'
-                ? 'bg-cyan-500/20 text-cyan-300'
-                : 'bg-rose-500/20 text-rose-300'
-            }`}
-          >
-            {hud.heldPowerUp === 'speed' ? (
-              <Zap className="h-6 w-6 fill-cyan-300" aria-hidden="true" />
-            ) : (
-              <Magnet className="h-6 w-6" aria-hidden="true" />
-            )}
-          </span>
-          <span className="flex flex-col leading-tight">
-            <span className="font-display text-sm font-extrabold text-white whitespace-nowrap">
-              {hud.heldPowerUp === 'speed' ? 'Speed Boost' : 'Coin Magnet'}
-            </span>
-            <span
-              className={`text-[11px] font-bold tracking-wide whitespace-nowrap ${
-                hud.heldPowerUp === 'speed' ? 'text-cyan-300' : 'text-amber-300'
+      {/* Held Power-Up Queue (hold up to 3 — double-tap, press E/Shift, or tap any slot) */}
+      {hud.phase === 'playing' && hud.heldPowerUps.length > 0 && !hud.paused && (
+        <div className="fixed bottom-14 right-4 sm:right-6 z-20 flex flex-col items-end gap-2">
+          {hud.heldPowerUps.map((kind, idx) => (
+            <button
+              key={`${kind}-${idx}`}
+              type="button"
+              onClick={() => handleActivatePowerUp(idx)}
+              aria-label={
+                kind === 'speed'
+                  ? 'Activate Speed Boost (or double-tap screen)'
+                  : 'Activate Coin Magnet (or double-tap screen)'
+              }
+              className={`flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left shadow-2xl active:scale-95 transition-transform cursor-pointer ${
+                idx === 0 ? 'animate-pulse' : 'opacity-90'
+              } ${
+                kind === 'speed'
+                  ? 'border-cyan-400/80 bg-slate-950/92'
+                  : 'border-rose-400/80 bg-slate-950/92'
               }`}
             >
-              Double-tap · E
-            </span>
-          </span>
-        </button>
+              <span
+                className={`flex h-9 w-9 items-center justify-center rounded-xl shrink-0 ${
+                  kind === 'speed'
+                    ? 'bg-cyan-500/20 text-cyan-300'
+                    : 'bg-rose-500/20 text-rose-300'
+                }`}
+              >
+                {kind === 'speed' ? (
+                  <Zap className="h-5 w-5 fill-cyan-300" aria-hidden="true" />
+                ) : (
+                  <Magnet className="h-5 w-5" aria-hidden="true" />
+                )}
+              </span>
+              <span className="flex flex-col leading-tight">
+                <span className="font-display text-xs sm:text-sm font-extrabold text-white whitespace-nowrap">
+                  {kind === 'speed' ? 'Speed Boost' : 'Coin Magnet'}
+                </span>
+                <span
+                  className={`text-[10px] font-bold tracking-wide whitespace-nowrap ${
+                    kind === 'speed' ? 'text-cyan-300' : 'text-amber-300'
+                  }`}
+                >
+                  {idx === 0 ? 'Double-tap · E' : 'Tap to use'}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
       )}
 
       {/* Subtle Bottom Controls Hint during Play */}
       {hud.phase === 'playing' && (
         <div className="pointer-events-none fixed bottom-4 left-1/2 z-10 -translate-x-1/2">
           <div className="rounded-lg bg-slate-950/70 px-3.5 py-1.5 text-[11px] sm:text-xs font-medium text-slate-200 whitespace-nowrap">
-            Swipe or Arrow Keys to Steer · Space / Up to Jump · Down to Slide · Double-Tap Power-Up
+            <span className="sm:hidden">Swipe to Steer · Double-Tap Power-Up</span>
+            <span className="hidden sm:inline">
+              Swipe or Arrow Keys to Steer · Space / Up to Jump · Down to Slide · Double-Tap Power-Up
+            </span>
           </div>
         </div>
       )}
@@ -963,7 +1005,7 @@ function CampusRunnerApp() {
                     {
                       kind: 'speed' as UpgradeKind,
                       title: 'Energy Drink Duration',
-                      desc: 'Turbo speed, 2x score & obstacle-smashing shield',
+                      desc: 'Turbo speed, 2x score & 2-hit energy shield (1st slows, 2nd drains)',
                       accent: 'text-cyan-300',
                       bar: 'bg-cyan-400',
                       icon: <Zap className="h-5 w-5 text-cyan-300 fill-cyan-300" aria-hidden="true" />,
