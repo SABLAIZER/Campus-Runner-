@@ -142,6 +142,28 @@ interface BurstParticle {
   vz: number;
   life: number;
   maxLife: number;
+  drag?: number;
+  gravity?: number;
+  spinX?: number;
+  spinY?: number;
+  followPlayer?: boolean;
+  peakScale?: number;
+  smoothBurst?: boolean;
+}
+
+interface ShockwaveWave {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  delay: number;
+  duration: number;
+  startScale: number;
+  endScale: number;
+  startOpacity: number;
+  yOffset: number;
+  followPlayerY: boolean;
+  riseSpeed: number;
+  trackX: boolean;
 }
 
 const LANE_X = [-2.6, 0, 2.6] as const;
@@ -331,12 +353,60 @@ export class CampusRunnerEngine {
   private zoneSignMaterials: Map<number, ZoneSignSet> = new Map();
   private defaultSignMaterials: THREE.Material[] = [];
   private particles: BurstParticle[] = [];
+  private shockwaves: ShockwaveWave[] = [];
+  private prevBurstPlayerX = 0;
+  private prevBurstPlayerY = 0;
 
   private particleGeo = new THREE.OctahedronGeometry(0.11, 0);
+  private shockwaveRingGeo = new THREE.RingGeometry(0.58, 0.92, 48);
+  private shockwaveTorusGeo = new THREE.TorusGeometry(0.76, 0.055, 10, 48);
+  private shockwaveDomeGeo = new THREE.SphereGeometry(0.85, 22, 14);
   private goldPartMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
   private greenPartMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
   private bluePartMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   private redPartMat = new THREE.MeshBasicMaterial({ color: 0xf87171 });
+  private cyanSparkMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private limeSparkMat = new THREE.MeshBasicMaterial({
+    color: 0xbef264,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private goldSparkMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private roseSparkMat = new THREE.MeshBasicMaterial({
+    color: 0xfb7185,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private iceSparkMat = new THREE.MeshBasicMaterial({
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private whiteSparkMat = new THREE.MeshBasicMaterial({
+    color: 0xf8fafc,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
 
   // Game State
   private phase: GamePhase = 'start';
@@ -1161,6 +1231,13 @@ export class CampusRunnerEngine {
     this.collectibles = [];
     for (const p of this.particles) this.scene.remove(p.mesh);
     this.particles = [];
+    for (const sw of this.shockwaves) {
+      this.scene.remove(sw.mesh);
+      sw.mat.dispose();
+    }
+    this.shockwaves = [];
+    this.prevBurstPlayerX = 0;
+    this.prevBurstPlayerY = 0;
     for (const g of this.campusGates) {
       this.scene.remove(g.mesh);
       disposeObject3D(g.mesh);
@@ -1360,7 +1437,7 @@ export class CampusRunnerEngine {
       }
       this.shakeTimer = 0.22;
       this.lecturerCloseTimer = 0;
-      this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'blue', 18);
+      this.spawnPowerUpActivationEffect('speed');
     } else if (kind === 'magnet') {
       if (this.activeMagnet) {
         const nextRemaining = Math.min(baseDuration * 1.6, this.activeMagnet.remaining + baseDuration * 0.75);
@@ -1378,7 +1455,7 @@ export class CampusRunnerEngine {
         this.triggerToast('COIN MAGNET!', 'gold');
         this.triggerBanner('COIN MAGNET ACTIVE!');
       }
-      this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'gold', 18);
+      this.spawnPowerUpActivationEffect('magnet');
     } else {
       if (this.activeFreeze) {
         const nextRemaining = Math.min(baseDuration * 1.6, this.activeFreeze.remaining + baseDuration * 0.75);
@@ -1396,7 +1473,7 @@ export class CampusRunnerEngine {
         this.triggerToast('TIME FREEZE!', 'blue');
         this.triggerBanner('TIME FREEZE! WORLD SLOWED!');
       }
-      this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'blue', 20);
+      this.spawnPowerUpActivationEffect('freeze');
     }
 
     this.pushHud(true);
@@ -1700,6 +1777,212 @@ export class CampusRunnerEngine {
         life: 0.45 + Math.random() * 0.2,
         maxLife: 0.65,
       });
+    }
+  }
+
+  private spawnPowerUpActivationEffect(kind: PowerUpKind): void {
+    const primaryHex =
+      kind === 'speed' ? 0x22d3ee : kind === 'magnet' ? 0xfbbf24 : 0x38bdf8;
+    const secondaryHex =
+      kind === 'speed' ? 0xa3e635 : kind === 'magnet' ? 0xfb7185 : 0xe0f2fe;
+    const primaryMat =
+      kind === 'speed'
+        ? this.cyanSparkMat
+        : kind === 'magnet'
+          ? this.goldSparkMat
+          : this.iceSparkMat;
+    const accentMat =
+      kind === 'speed'
+        ? this.limeSparkMat
+        : kind === 'magnet'
+          ? this.roseSparkMat
+          : this.whiteSparkMat;
+
+    // Anchor delta tracking to current runner position so bursts follow lane changes smoothly
+    this.prevBurstPlayerX = this.playerX;
+    this.prevBurstPlayerY = this.playerY;
+
+    const addWave = (
+      geo: THREE.BufferGeometry,
+      color: number,
+      opts: {
+        rotX?: number;
+        delay?: number;
+        duration: number;
+        startScale: number;
+        endScale: number;
+        startOpacity: number;
+        yOffset: number;
+        followPlayerY: boolean;
+        riseSpeed?: number;
+      },
+    ) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: opts.delay ? 0 : opts.startOpacity,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = opts.rotX ?? 0;
+      mesh.position.set(
+        this.playerX,
+        (opts.followPlayerY ? this.playerY : this.playerY * 0.15) + opts.yOffset,
+        0,
+      );
+      mesh.scale.setScalar(opts.startScale);
+      mesh.visible = !opts.delay;
+      this.scene.add(mesh);
+      this.shockwaves.push({
+        mesh,
+        mat,
+        age: 0,
+        delay: opts.delay ?? 0,
+        duration: opts.duration,
+        startScale: opts.startScale,
+        endScale: opts.endScale,
+        startOpacity: opts.startOpacity,
+        yOffset: opts.yOffset,
+        followPlayerY: opts.followPlayerY,
+        riseSpeed: opts.riseSpeed ?? 0,
+        trackX: true,
+      });
+    };
+
+    // Cap overlapping shockwaves cleanly
+    while (this.shockwaves.length > 10) {
+      const old = this.shockwaves.shift();
+      if (old) {
+        this.scene.remove(old.mesh);
+        old.mat.dispose();
+      }
+    }
+
+    // 1. Primary expanding ground radial shockwave
+    addWave(this.shockwaveRingGeo, primaryHex, {
+      rotX: -Math.PI / 2,
+      duration: 0.62,
+      startScale: 0.42,
+      endScale: 5.4,
+      startOpacity: 0.9,
+      yOffset: 0.08,
+      followPlayerY: false,
+    });
+
+    // 2. Slightly delayed secondary ground echo ripple
+    addWave(this.shockwaveRingGeo, secondaryHex, {
+      rotX: -Math.PI / 2,
+      delay: 0.1,
+      duration: 0.56,
+      startScale: 0.36,
+      endScale: 4.3,
+      startOpacity: 0.72,
+      yOffset: 0.11,
+      followPlayerY: false,
+    });
+
+    // 3. Sleek 3D energy torus expanding & rising around the runner's torso
+    addWave(this.shockwaveTorusGeo, primaryHex, {
+      rotX: Math.PI / 2,
+      duration: 0.54,
+      startScale: 0.48,
+      endScale: 3.35,
+      startOpacity: 0.95,
+      yOffset: 0.85,
+      followPlayerY: true,
+      riseSpeed: 1.45,
+    });
+
+    // 4. Translucent radial energy dome pulse
+    addWave(this.shockwaveDomeGeo, primaryHex, {
+      duration: 0.36,
+      startScale: 0.45,
+      endScale: 2.35,
+      startOpacity: 0.28,
+      yOffset: 0.95,
+      followPlayerY: true,
+    });
+
+    // 5. Smooth radial 3D particle burst (equatorial ring + rising swirling crown sparks)
+    const maxParticles = this.isMobile ? 64 : 112;
+    const ringCount = this.isMobile ? 12 : 18;
+    const crownCount = this.isMobile ? 8 : 14;
+    const originY = this.playerY + 0.95;
+
+    const pushSpark = (
+      mat: THREE.MeshBasicMaterial,
+      vx: number,
+      vy: number,
+      vz: number,
+      life: number,
+      peakScale: number,
+      drag: number,
+      gravity: number,
+    ) => {
+      if (this.particles.length >= maxParticles) {
+        const oldest = this.particles.shift();
+        if (oldest) this.scene.remove(oldest.mesh);
+      }
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      mesh.position.set(this.playerX, originY, 0);
+      mesh.scale.setScalar(0.35);
+      mesh.rotation.set(
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+      );
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        vx,
+        vy,
+        vz,
+        life,
+        maxLife: life,
+        drag,
+        gravity,
+        spinX: (Math.random() - 0.5) * 9,
+        spinY: (Math.random() - 0.5) * 9,
+        followPlayer: true,
+        peakScale,
+        smoothBurst: true,
+      });
+    };
+
+    // Equatorial horizontal burst ring
+    for (let i = 0; i < ringCount; i++) {
+      const angle = (i / ringCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.16;
+      const speed = 7.4 + Math.random() * 2.8;
+      const mat = i % 3 === 0 ? this.whiteSparkMat : i % 2 === 0 ? primaryMat : accentMat;
+      pushSpark(
+        mat,
+        Math.cos(angle) * speed,
+        0.5 + Math.random() * 1.9,
+        Math.sin(angle) * speed,
+        0.52 + Math.random() * 0.18,
+        1.1 + Math.random() * 0.45,
+        3.4,
+        2.8,
+      );
+    }
+
+    // Upper swirling crown burst
+    for (let i = 0; i < crownCount; i++) {
+      const angle = (i / crownCount) * Math.PI * 2 + Math.random() * 0.4;
+      const speed = 3.2 + Math.random() * 2.4;
+      const mat = i % 2 === 0 ? accentMat : this.whiteSparkMat;
+      pushSpark(
+        mat,
+        Math.cos(angle) * speed,
+        3.8 + Math.random() * 3.4,
+        Math.sin(angle) * speed,
+        0.58 + Math.random() * 0.24,
+        0.85 + Math.random() * 0.45,
+        2.6,
+        5.2,
+      );
     }
   }
 
@@ -2585,6 +2868,11 @@ export class CampusRunnerEngine {
   }
 
   private updateParticles(dt: number): void {
+    const dxPlayer = this.playerX - this.prevBurstPlayerX;
+    const dyPlayer = this.playerY - this.prevBurstPlayerY;
+    this.prevBurstPlayerX = this.playerX;
+    this.prevBurstPlayerY = this.playerY;
+
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -2593,12 +2881,72 @@ export class CampusRunnerEngine {
         this.particles.splice(i, 1);
         continue;
       }
-      p.vy -= 14 * dt;
+
+      if (p.followPlayer) {
+        p.mesh.position.x += dxPlayer;
+        p.mesh.position.y += dyPlayer;
+      }
+
+      const grav = p.gravity ?? 14;
+      p.vy -= grav * dt;
+
+      if (p.drag) {
+        const damp = Math.exp(-p.drag * dt);
+        p.vx *= damp;
+        p.vy *= p.smoothBurst ? Math.exp(-p.drag * 0.45 * dt) : damp;
+        p.vz *= damp;
+      }
+
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
-      const scale = Math.max(0.05, p.life / p.maxLife);
-      p.mesh.scale.setScalar(scale);
+
+      if (p.spinX) p.mesh.rotation.x += p.spinX * dt;
+      if (p.spinY) p.mesh.rotation.y += p.spinY * dt;
+
+      if (p.smoothBurst) {
+        const t = 1 - p.life / p.maxLife; // 0 -> 1
+        const peak = p.peakScale ?? 1.15;
+        // Fast pop-in to peakScale, then smooth cubic taper to zero
+        const scale =
+          t < 0.18
+            ? THREE.MathUtils.lerp(0.35, peak, t / 0.18)
+            : Math.max(0.03, peak * Math.pow(1 - (t - 0.18) / 0.82, 1.6));
+        p.mesh.scale.setScalar(scale);
+      } else {
+        const scale = Math.max(0.05, p.life / p.maxLife);
+        p.mesh.scale.setScalar(scale);
+      }
+    }
+
+    // Animate radial power-up shockwave rings & energy domes
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.age += dt;
+      if (sw.age < sw.delay) {
+        sw.mesh.visible = false;
+        if (sw.trackX) sw.mesh.position.x = this.playerX;
+        continue;
+      }
+
+      const activeAge = sw.age - sw.delay;
+      if (activeAge >= sw.duration) {
+        this.scene.remove(sw.mesh);
+        sw.mat.dispose();
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+
+      sw.mesh.visible = true;
+      const t = activeAge / sw.duration;
+      const easeOutCubic = 1 - Math.pow(1 - t, 3);
+      const scale = THREE.MathUtils.lerp(sw.startScale, sw.endScale, easeOutCubic);
+      sw.mesh.scale.setScalar(scale);
+      sw.mat.opacity = sw.startOpacity * Math.pow(1 - t, 1.85);
+
+      if (sw.trackX) sw.mesh.position.x = this.playerX;
+      const baseY = sw.followPlayerY ? this.playerY : this.playerY * 0.15;
+      sw.mesh.position.y = baseY + sw.yOffset + activeAge * sw.riseSpeed;
     }
   }
 
@@ -2841,11 +3189,24 @@ export class CampusRunnerEngine {
       mat.dispose();
     }
     this.defaultSignMaterials = [];
+    for (const sw of this.shockwaves) {
+      sw.mat.dispose();
+    }
+    this.shockwaves = [];
     this.particleGeo.dispose();
+    this.shockwaveRingGeo.dispose();
+    this.shockwaveTorusGeo.dispose();
+    this.shockwaveDomeGeo.dispose();
     this.goldPartMat.dispose();
     this.greenPartMat.dispose();
     this.bluePartMat.dispose();
     this.redPartMat.dispose();
+    this.cyanSparkMat.dispose();
+    this.limeSparkMat.dispose();
+    this.goldSparkMat.dispose();
+    this.roseSparkMat.dispose();
+    this.iceSparkMat.dispose();
+    this.whiteSparkMat.dispose();
     this.dustPoints.geometry.dispose();
     (this.dustPoints.material as THREE.Material).dispose();
     this.textures.dispose();
