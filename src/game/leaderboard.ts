@@ -10,6 +10,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { CHARACTER_SKINS, SkinId } from './skins';
@@ -57,6 +58,7 @@ export async function fetchGlobalLeaderboard(maxRows = 25): Promise<LeaderboardE
   try {
     const q = query(
       collection(db, LEADERBOARD_COLLECTION),
+      where('bestScore', '>=', 0),
       orderBy('bestScore', 'desc'),
       limit(safeLimit),
     );

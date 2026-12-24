@@ -224,6 +224,15 @@ function CampusRunnerApp() {
         });
         setProfileReady(true);
         engineRef.current?.setAuthLocked(false);
+        if (progress.bestScore > 0) {
+          void publishLeaderboardScore(
+            nextUser,
+            progress.bestScore,
+            progress.selectedSkin,
+          ).catch((err) => {
+            console.error('Initial leaderboard sync skipped:', err);
+          });
+        }
       } catch (err) {
         if (cancelled) return;
         console.error('Profile load failed:', err);
@@ -452,61 +461,61 @@ function CampusRunnerApp() {
 
       {/* TOP HUD (Visible during Playing & Game Over) */}
       {isAuthenticated && hud.phase !== 'start' && (
-        <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between px-4 py-4 sm:px-6 sm:py-5">
+        <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between gap-2 px-3 py-3 sm:px-6 sm:py-5">
           {/* Top Left: Score */}
-          <div className="pointer-events-auto rounded-xl border border-white/15 bg-slate-950/80 px-4 py-2.5 shadow-lg">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[11px] font-semibold tracking-wider text-amber-300">
+          <div className="pointer-events-auto min-w-0 rounded-xl border border-white/15 bg-slate-950/80 px-3 py-2 sm:px-4 sm:py-2.5 shadow-lg">
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
+              <span className="text-[10px] sm:text-[11px] font-semibold tracking-wider text-amber-300">
                 SCORE
               </span>
               {hud.phase === 'playing' && hud.coinCombo >= 2 && (
-                <span className="font-display text-xs font-extrabold tracking-wide text-cyan-300">
-                  COMBO x{hud.coinCombo}
+                <span className="font-display text-[11px] sm:text-xs font-extrabold tracking-wide text-cyan-300 whitespace-nowrap">
+                  x{hud.coinCombo}
                 </span>
               )}
             </div>
-            <div className="font-score text-2xl sm:text-3xl font-bold leading-none text-white mt-0.5">
+            <div className="font-score text-xl sm:text-3xl font-bold leading-none text-white mt-0.5 tabular-nums">
               {hud.score.toLocaleString()}
             </div>
-            <div className="mt-1.5 flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-300 font-score">
+            <div className="mt-1 sm:mt-1.5 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap text-[11px] sm:text-xs text-slate-300 font-score">
               <span>LVL {hud.speedLevel}</span>
               <span aria-hidden="true">·</span>
               <span>{formatTime(hud.elapsedSeconds)}</span>
               {hud.phase === 'playing' && (
-                <>
+                <span className="hidden sm:inline-flex items-center gap-1.5">
                   <span aria-hidden="true">·</span>
                   <span className="font-sans text-[11px] text-slate-400">{hud.timeOfDayLabel}</span>
-                </>
+                </span>
               )}
             </div>
             {hud.phase === 'playing' && hud.currentCampus && (
-              <div className="mt-1.5 text-xs font-bold tracking-wide text-emerald-300">
+              <div className="mt-1 text-[11px] sm:text-xs font-bold tracking-wide text-emerald-300 truncate max-w-[165px] sm:max-w-none">
                 {hud.currentCampus}
               </div>
             )}
           </div>
 
           {/* Top Right: Coins, 3 Hearts, Audio Toggle */}
-          <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3">
-            <div className="flex items-center gap-3 sm:gap-4 rounded-xl border border-white/15 bg-slate-950/80 px-3.5 py-2.5 shadow-lg">
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-3">
+            <div className="flex items-center gap-2 sm:gap-4 rounded-xl border border-white/15 bg-slate-950/80 px-2.5 py-2 sm:px-3.5 sm:py-2.5 shadow-lg shrink-0">
               {/* Coins */}
-              <div className="flex items-center gap-1.5">
-                <Coins className="h-5 w-5 text-amber-400 shrink-0" aria-hidden="true" />
-                <span className="font-score text-lg sm:text-xl font-bold text-amber-300">
-                  {hud.coins}
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                <Coins className="h-4 w-4 sm:h-5 sm:w-5 text-amber-400 shrink-0" aria-hidden="true" />
+                <span className="font-score text-base sm:text-xl font-bold text-amber-300 tabular-nums whitespace-nowrap">
+                  {hud.coins.toLocaleString()}
                 </span>
               </div>
 
-              <div className="h-5 w-px bg-white/15" aria-hidden="true" />
+              <div className="h-4 sm:h-5 w-px bg-white/15 shrink-0" aria-hidden="true" />
 
               {/* 3 Hearts */}
-              <div className="flex items-center gap-1" aria-label={`${hud.hearts} of 3 lives remaining`}>
+              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0" aria-label={`${hud.hearts} of 3 lives remaining`}>
                 {[0, 1, 2].map((idx) => {
                   const active = idx < hud.hearts;
                   return (
                     <Heart
                       key={idx}
-                      className={`h-5 w-5 sm:h-6 sm:w-6 transition-transform duration-150 ${
+                      className={`h-4 w-4 sm:h-6 sm:w-6 transition-transform duration-150 ${
                         active
                           ? 'fill-rose-500 text-rose-400 scale-100'
                           : 'fill-slate-800 text-slate-600 scale-90'
@@ -521,7 +530,7 @@ function CampusRunnerApp() {
               type="button"
               onClick={toggleMute}
               aria-label={audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+              className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/80 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
             >
               {audioSettings.muted ? (
                 <VolumeX className="h-5 w-5 text-slate-400" />
@@ -715,21 +724,21 @@ function CampusRunnerApp() {
               : 'bg-gradient-to-b from-slate-950/70 via-slate-950/25 to-slate-950/85'
           }`}
         >
-          {/* Top Utility Bar */}
-          <div className="pointer-events-auto flex w-full max-w-4xl items-center justify-between gap-3">
+          {/* Top Utility Bar (clean 2-row wrap on narrow phones so coins never hide/overlap) */}
+          <div className="pointer-events-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 sm:flex-nowrap sm:gap-3">
             {/* Left: Banked Coins + Player Identity */}
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3.5 py-2 shadow-lg shrink-0">
+            <div className="flex items-center gap-2 shrink-0 min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-2 sm:px-3.5 shadow-lg shrink-0">
                 <Coins className="h-5 w-5 text-amber-400 shrink-0" aria-hidden="true" />
-                <span className="font-score text-base sm:text-lg font-bold text-amber-300">
+                <span className="font-score text-base sm:text-lg font-bold text-amber-300 tabular-nums whitespace-nowrap">
                   {hud.bankedCoins.toLocaleString()}
                 </span>
-                <span className="text-xs font-medium text-slate-400 whitespace-nowrap">
+                <span className="hidden sm:inline text-xs font-medium text-slate-400 whitespace-nowrap">
                   Coins
                 </span>
               </div>
 
-              <div className="hidden sm:flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-1.5 shadow-lg min-w-0">
+              <div className="hidden md:flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-1.5 shadow-lg min-w-0">
                 {user?.photoURL && !avatarFailed ? (
                   <img
                     src={user.photoURL}
@@ -749,15 +758,15 @@ function CampusRunnerApp() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setLeaderboardOpen(true)}
                 aria-label="Global leaderboard"
                 title="Global leaderboard"
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
               >
-                <Trophy className="h-5 w-5" aria-hidden="true" />
+                <Trophy className="h-4.5 w-4.5 sm:h-5 sm:w-5" aria-hidden="true" />
               </button>
 
               <button
@@ -768,9 +777,9 @@ function CampusRunnerApp() {
                 }}
                 aria-label="Daily missions"
                 title="Daily missions"
-                className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-emerald-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                className="relative flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-emerald-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
               >
-                <ListChecks className="h-5 w-5" aria-hidden="true" />
+                <ListChecks className="h-4.5 w-4.5 sm:h-5 sm:w-5" aria-hidden="true" />
                 {unclaimedMissionsCount > 0 && (
                   <span
                     aria-label={`${unclaimedMissionsCount} mission reward ready`}
@@ -784,7 +793,7 @@ function CampusRunnerApp() {
               <button
                 type="button"
                 onClick={() => openSkins(!skinsOpen)}
-                className={`inline-flex h-11 items-center gap-2 rounded-xl border px-3.5 sm:px-4 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex h-10 sm:h-11 items-center gap-2 rounded-xl border px-3 sm:px-4 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   skinsOpen
                     ? 'border-emerald-400/60 bg-emerald-500 text-slate-950'
                     : 'border-white/15 bg-slate-950/85 text-white hover:bg-slate-900'
@@ -800,7 +809,7 @@ function CampusRunnerApp() {
                   onClick={handleRequestSignIn}
                   aria-label="Sign in with Google"
                   title="Sign in with Google"
-                  className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex h-10 sm:h-11 items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 sm:px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <LogIn className="h-4 w-4" aria-hidden="true" />
                   <span className="hidden sm:inline">Sign in</span>
@@ -811,7 +820,7 @@ function CampusRunnerApp() {
                   onClick={handleSignOut}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex h-10 sm:h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 px-2.5 sm:px-3 text-xs font-semibold text-slate-200 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   <span className="hidden sm:inline">Sign out</span>
@@ -823,21 +832,21 @@ function CampusRunnerApp() {
                 onClick={() => setSettingsOpen(true)}
                 aria-label="Open audio settings"
                 title="Audio settings"
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
               >
-                <Settings className="h-5 w-5 text-slate-200" aria-hidden="true" />
+                <Settings className="h-4.5 w-4.5 sm:h-5 sm:w-5 text-slate-200" aria-hidden="true" />
               </button>
 
               <button
                 type="button"
                 onClick={toggleMute}
                 aria-label={audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
               >
                 {audioSettings.muted ? (
-                  <VolumeX className="h-5 w-5 text-slate-400" />
+                  <VolumeX className="h-4.5 w-4.5 sm:h-5 sm:w-5 text-slate-400" />
                 ) : (
-                  <Volume2 className="h-5 w-5 text-emerald-400" />
+                  <Volume2 className="h-4.5 w-4.5 sm:h-5 sm:w-5 text-emerald-400" />
                 )}
               </button>
             </div>

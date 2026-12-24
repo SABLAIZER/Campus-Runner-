@@ -31,7 +31,16 @@ export function LeaderboardModal({
       setEntries(rows);
     } catch (err) {
       console.error('Leaderboard load error:', err);
-      setError('Could not load rankings right now. Please try again.');
+      const raw = err instanceof Error ? err.message : String(err);
+      if (/Quota exceeded/i.test(raw)) {
+        setError('Leaderboard daily quota reached. Please check back tomorrow.');
+      } else if (/offline|unavailable|network/i.test(raw)) {
+        setError('You appear offline. Check your connection and try again.');
+      } else if (/permission|insufficient/i.test(raw)) {
+        setError('Rankings are temporarily blocked by database rules. Please try again shortly.');
+      } else {
+        setError('Could not load rankings right now. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
