@@ -1,5 +1,5 @@
 import { Home, Music, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
-import { AudioSettings } from '../game/audio';
+import { AudioSettings, MUSIC_TRACKS, MusicTrackId } from '../game/audio';
 
 interface AudioSettingsModalProps {
   mode: 'pause' | 'settings';
@@ -7,6 +7,8 @@ interface AudioSettingsModalProps {
   onSfxChange: (volume: number) => void;
   onSfxRelease: () => void;
   onMusicChange: (volume: number) => void;
+  onTrackChange: (trackId: MusicTrackId) => void;
+  onToggleLyrics: (show: boolean) => void;
   onToggleMute: () => void;
   onClose: () => void;
   onRestart?: () => void;
@@ -19,6 +21,8 @@ export function AudioSettingsModal({
   onSfxChange,
   onSfxRelease,
   onMusicChange,
+  onTrackChange,
+  onToggleLyrics,
   onToggleMute,
   onClose,
   onRestart,
@@ -36,7 +40,7 @@ export function AudioSettingsModal({
       aria-modal="true"
       aria-labelledby="audio-modal-title"
     >
-      <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-[#0f141b] p-6 sm:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.75)]">
+      <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-[#0f141b] p-6 sm:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.75)] max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
           <div>
@@ -47,7 +51,7 @@ export function AudioSettingsModal({
               id="audio-modal-title"
               className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white"
             >
-              {mode === 'pause' ? 'Paused' : 'Audio Settings'}
+              {mode === 'pause' ? 'Paused' : 'Sound & Music'}
             </h2>
           </div>
 
@@ -61,11 +65,54 @@ export function AudioSettingsModal({
           </button>
         </div>
 
+        {/* Song Picker */}
+        <div className="mt-5">
+          <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+            <Music className="h-3.5 w-3.5" aria-hidden="true" />
+            Choose Sing-Along Song
+          </div>
+          <div className="space-y-1.5">
+            {MUSIC_TRACKS.map((track) => {
+              const selected = audio.trackId === track.id;
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  onClick={() => onTrackChange(track.id)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-amber-400/70 bg-amber-500/15 text-white'
+                      : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-sm font-bold leading-tight">
+                      {track.title}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-400">
+                      {track.subtitle}
+                    </div>
+                  </div>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                      selected
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {selected ? 'Playing' : 'Play'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Audio Volume Sliders */}
-        <div className="mt-5 space-y-5">
+        <div className="mt-5 space-y-4">
           {/* Sound Effects Slider */}
           <div>
-            <div className="flex items-center justify-between gap-2 mb-2.5">
+            <div className="flex items-center justify-between gap-2 mb-2">
               <label
                 htmlFor="sfx-volume-slider"
                 className="inline-flex items-center gap-2 text-sm font-semibold text-slate-100"
@@ -99,7 +146,7 @@ export function AudioSettingsModal({
 
           {/* Music Slider */}
           <div>
-            <div className="flex items-center justify-between gap-2 mb-2.5">
+            <div className="flex items-center justify-between gap-2 mb-2">
               <label
                 htmlFor="music-volume-slider"
                 className="inline-flex items-center gap-2 text-sm font-semibold text-slate-100"
@@ -129,8 +176,26 @@ export function AudioSettingsModal({
             />
           </div>
 
+          {/* Sing-along Lyrics Toggle */}
+          <div className="flex items-center justify-between border-t border-white/10 pt-3.5">
+            <span className="text-xs font-medium text-slate-300">
+              Sing-along lyric cues
+            </span>
+            <button
+              type="button"
+              onClick={() => onToggleLyrics(!audio.showLyrics)}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                audio.showLyrics
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                  : 'border-white/15 bg-slate-900 text-slate-400 hover:text-white'
+              }`}
+            >
+              {audio.showLyrics ? 'On' : 'Off'}
+            </button>
+          </div>
+
           {/* Mute All Row */}
-          <div className="flex items-center justify-between border-t border-white/10 pt-4">
+          <div className="flex items-center justify-between border-t border-white/10 pt-3.5">
             <span className="text-xs font-medium text-slate-400">
               Master audio output
             </span>

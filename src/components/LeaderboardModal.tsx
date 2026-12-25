@@ -12,6 +12,16 @@ interface LeaderboardModalProps {
 
 const SKIN_NAME_BY_ID = new Map(CHARACTER_SKINS.map((s) => [s.id, s.name]));
 
+function getInitials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? '')
+      .join('') || 'SR'
+  );
+}
+
 export function LeaderboardModal({
   currentUid,
   isGuest,
@@ -31,7 +41,9 @@ export function LeaderboardModal({
     const unsubscribe = subscribeGlobalLeaderboard(
       25,
       (rows) => {
-        setEntries(rows);
+        // Ensure highest score is always strictly first (tie-break: stable)
+        const sorted = [...rows].sort((a, b) => b.bestScore - a.bestScore);
+        setEntries(sorted);
         setLoading(false);
         setError(null);
       },
@@ -56,8 +68,12 @@ export function LeaderboardModal({
     };
   }, [refreshNonce]);
 
+  const leader = entries.length > 0 ? entries[0] : null;
+  const challengers = entries.slice(1);
   const myRankIndex = currentUid ? entries.findIndex((e) => e.uid === currentUid) : -1;
   const myRank = myRankIndex >= 0 ? myRankIndex + 1 : null;
+  const pointsBehindLeader =
+    leader && myRankIndex > 0 ? Math.max(0, leader.bestScore - entries[myRankIndex].bestScore) : 0;
 
   return (
     <div
@@ -66,7 +82,7 @@ export function LeaderboardModal({
       aria-modal="true"
       aria-labelledby="leaderboard-title"
     >
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-white/15 bg-slate-950 shadow-2xl overflow-hidden">
+      <div className="flex max-h-[86vh] w-full max-w-lg flex-col rounded-2xl border border-white/15 bg-slate-950 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -79,7 +95,7 @@ export function LeaderboardModal({
               </h2>
               <p className="flex items-center gap-1.5 text-xs text-slate-400">
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
-                Live Top 25 rankings · updates automatically
+                Highest score leads the world · Live Top 25
               </p>
             </div>
           </div>
@@ -107,11 +123,13 @@ export function LeaderboardModal({
 
         {/* My rank summary when ranked */}
         {myRank !== null && !loading && !error && (
-          <div className="flex items-center justify-between border-b border-emerald-400/20 bg-emerald-950/35 px-5 py-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 border-b border-emerald-400/20 bg-emerald-950/35 px-5 py-2.5 text-xs">
             <span className="font-semibold text-emerald-200">
-              {myRank === 1 ? 'You hold the #1 global spot!' : `You are currently ranked #${myRank}`}
+              {myRank === 1
+                ? 'You are the Global Leader (#1)!'
+                : `Ranked #${myRank} · ${pointsBehindLeader.toLocaleString()} PTS behind #1`}
             </span>
-            <span className="font-score font-bold text-amber-300 tabular-nums">
+            <span className="font-score font-bold text-amber-300 tabular-nums shrink-0">
               {entries[myRankIndex].bestScore.toLocaleString()} PTS
             </span>
           </div>
@@ -121,7 +139,7 @@ export function LeaderboardModal({
         {isGuest && (
           <div className="flex items-center justify-between gap-3 border-b border-amber-400/20 bg-amber-500/10 px-5 py-3">
             <span className="text-xs font-medium text-amber-200">
-              Playing as Guest. Sign in with Google to post your best score globally.
+              Playing as Guest. Sign in with Google to compete for Global Leader.
             </span>
             <button
               type="button"
@@ -134,8 +152,8 @@ export function LeaderboardModal({
           </div>
         )}
 
-        {/* List */}
-        <div className="flex-1 overflow-y-auto px-4 py-3">
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-3.5">
           {loading ? (
             <div className="py-12 text-center text-sm font-medium text-slate-400">
               Connecting to live rankings...
@@ -151,88 +169,136 @@ export function LeaderboardModal({
                 Try Again
               </button>
             </div>
-          ) : entries.length === 0 ? (
+          ) : !leader ? (
             <div className="py-12 text-center text-sm text-slate-400">
-              No scores posted yet. Finish a run to claim the #1 spot!
+              No scores posted yet. Finish a run to become the Global Leader!
             </div>
           ) : (
-            <ol className="space-y-2">
-              {entries.map((entry, idx) => {
-                const rank = idx + 1;
-                const isMe = currentUid !== null && entry.uid === currentUid;
-                const skinName = SKIN_NAME_BY_ID.get(entry.selectedSkin) ?? 'Aizer';
-                const initials = entry.displayName
-                  .split(/\s+/)
-                  .slice(0, 2)
-                  .map((p) => p[0]?.toUpperCase() ?? '')
-                  .join('');
-
-                const rankClass =
-                  rank === 1
-                    ? 'bg-amber-400 text-slate-950'
-                    : rank === 2
-                      ? 'bg-slate-200 text-slate-950'
-                      : rank === 3
-                        ? 'bg-orange-400 text-slate-950'
-                        : 'bg-slate-800 text-slate-300';
-
-                return (
-                  <li
-                    key={entry.uid}
-                    className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 ${
-                      isMe
-                        ? 'border-emerald-400/60 bg-emerald-950/40'
-                        : 'border-white/10 bg-slate-900/90'
-                    }`}
-                  >
-                    <span
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-score text-xs font-bold ${rankClass}`}
-                    >
-                      {rank === 1 ? <Crown className="h-3.5 w-3.5" aria-hidden="true" /> : rank}
+            <div className="space-y-3">
+              {/* #1 GLOBAL LEADER CHAMPION CARD */}
+              <div className="rounded-2xl border border-amber-400/60 bg-gradient-to-br from-amber-500/20 via-amber-950/35 to-slate-900 p-4 shadow-lg">
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-950">
+                    <Crown className="h-3 w-3" aria-hidden="true" />
+                    Global Leader · #1
+                  </span>
+                  {currentUid !== null && leader.uid === currentUid && (
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                      That&apos;s You!
                     </span>
+                  )}
+                </div>
 
-                    {entry.photoURL && !failedAvatars[entry.uid] ? (
-                      <img
-                        src={entry.photoURL}
-                        alt={entry.displayName}
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedAvatars((prev) => ({ ...prev, [entry.uid]: true }))
-                        }
-                        className="h-8 w-8 shrink-0 rounded-lg object-cover"
-                      />
-                    ) : (
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-[11px] font-bold text-white">
-                        {initials || 'SR'}
-                      </span>
-                    )}
+                <div className="flex items-center gap-3.5">
+                  {leader.photoURL && !failedAvatars[leader.uid] ? (
+                    <img
+                      src={leader.photoURL}
+                      alt={leader.displayName}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setFailedAvatars((prev) => ({ ...prev, [leader.uid]: true }))
+                      }
+                      className="h-12 w-12 shrink-0 rounded-xl border-2 border-amber-400 object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 border-amber-400 bg-amber-500/25 font-display text-sm font-extrabold text-amber-200">
+                      {getInitials(leader.displayName)}
+                    </span>
+                  )}
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate font-display text-sm font-bold text-white">
-                          {entry.displayName}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-display text-lg font-extrabold text-white leading-tight">
+                      {leader.displayName}
+                    </div>
+                    <div className="truncate text-xs text-amber-200/80">
+                      {SKIN_NAME_BY_ID.get(leader.selectedSkin) ?? 'Aizer'} · Highest Score
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <div className="font-score text-2xl font-bold text-amber-300 tabular-nums leading-none">
+                      {leader.bestScore.toLocaleString()}
+                    </div>
+                    <div className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200/70">
+                      PTS
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Challengers (#2–#25) */}
+              {challengers.length > 0 && (
+                <ol className="space-y-2">
+                  {challengers.map((entry, idx) => {
+                    const rank = idx + 2;
+                    const isMe = currentUid !== null && entry.uid === currentUid;
+                    const skinName = SKIN_NAME_BY_ID.get(entry.selectedSkin) ?? 'Aizer';
+                    const rankClass =
+                      rank === 2
+                        ? 'bg-slate-200 text-slate-950'
+                        : rank === 3
+                          ? 'bg-orange-400 text-slate-950'
+                          : 'bg-slate-800 text-slate-300';
+
+                    return (
+                      <li
+                        key={entry.uid}
+                        className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 ${
+                          isMe
+                            ? 'border-emerald-400/60 bg-emerald-950/40'
+                            : 'border-white/10 bg-slate-900/90'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-score text-xs font-bold ${rankClass}`}
+                        >
+                          {rank}
                         </span>
-                        {isMe && (
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-300">
-                            You
+
+                        {entry.photoURL && !failedAvatars[entry.uid] ? (
+                          <img
+                            src={entry.photoURL}
+                            alt={entry.displayName}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedAvatars((prev) => ({ ...prev, [entry.uid]: true }))
+                            }
+                            className="h-8 w-8 shrink-0 rounded-lg object-cover"
+                          />
+                        ) : (
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-[11px] font-bold text-white">
+                            {getInitials(entry.displayName)}
                           </span>
                         )}
-                      </div>
-                      <div className="truncate text-[11px] text-slate-400">{skinName}</div>
-                    </div>
 
-                    <div className="text-right shrink-0">
-                      <div className="font-score text-base font-bold text-amber-300 tabular-nums">
-                        {entry.bestScore.toLocaleString()}
-                      </div>
-                      <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
-                        PTS
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-display text-sm font-bold text-white">
+                              {entry.displayName}
+                            </span>
+                            {isMe && (
+                              <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-300">
+                                You
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11px] text-slate-400">{skinName}</div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="font-score text-base font-bold text-amber-300 tabular-nums">
+                            {entry.bestScore.toLocaleString()}
+                          </div>
+                          <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                            PTS
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </div>
           )}
         </div>
       </div>

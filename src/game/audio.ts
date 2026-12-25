@@ -1,20 +1,328 @@
+export type MusicTrackId = 'when_the_saints' | 'ode_to_joy' | 'campus_anthem';
+export type MusicMode = 'menu' | 'play';
+
+export interface MusicTrackMeta {
+  id: MusicTrackId;
+  title: string;
+  subtitle: string;
+  bpm: number;
+  stepMs: number;
+  totalSteps: number;
+}
+
+interface NoteEvent {
+  step: number;
+  midi: number;
+  len: number; // duration in 8th-note steps
+  vel?: number;
+}
+
+interface ChordEvent {
+  step: number;
+  midis: number[];
+  len: number;
+}
+
+interface LyricCue {
+  step: number;
+  text: string;
+}
+
+interface MusicTrackData extends MusicTrackMeta {
+  melody: NoteEvent[];
+  bass: NoteEvent[];
+  chords: ChordEvent[];
+  lyrics: LyricCue[];
+}
+
 export interface AudioSettings {
   sfxVolume: number;
   musicVolume: number;
   muted: boolean;
+  trackId: MusicTrackId;
+  showLyrics: boolean;
 }
 
 const AUDIO_STORAGE_KEY = 'campus_runner_audio_v1';
 
 const DEFAULT_SETTINGS: AudioSettings = {
   sfxVolume: 0.8,
-  musicVolume: 0.45,
+  musicVolume: 0.55,
   muted: false,
+  trackId: 'when_the_saints',
+  showLyrics: true,
+};
+
+function midiToFreq(midi: number): number {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+// ---------- SONG 1: "When the Saints Go Marching In" (Public Domain, Key of G Major, 128 BPM) ----------
+// 8th-note grid: 1 bar = 8 steps, 16 bars = 128 steps
+const WHEN_THE_SAINTS: MusicTrackData = {
+  id: 'when_the_saints',
+  title: 'When The Saints',
+  subtitle: 'Classic Sing-Along',
+  bpm: 128,
+  stepMs: 234, // 60000 / 128 / 2
+  totalSteps: 128,
+  melody: [
+    // Phrase 1: "Oh when the saints..." (bars 1-2)
+    { step: 2, midi: 67, len: 2 }, // G4
+    { step: 4, midi: 71, len: 2 }, // B4
+    { step: 6, midi: 72, len: 2 }, // C5
+    { step: 8, midi: 74, len: 8, vel: 1.08 }, // D5 (saints)
+    // Phrase 2: "Oh when the saints..." (bars 3-4)
+    { step: 18, midi: 67, len: 2 },
+    { step: 20, midi: 71, len: 2 },
+    { step: 22, midi: 72, len: 2 },
+    { step: 24, midi: 74, len: 8, vel: 1.08 },
+    // Phrase 3: "Oh when the saints go marching in" (bars 5-8)
+    { step: 34, midi: 67, len: 2 },
+    { step: 36, midi: 71, len: 2 },
+    { step: 38, midi: 72, len: 2 },
+    { step: 40, midi: 74, len: 4 },
+    { step: 44, midi: 71, len: 4 },
+    { step: 48, midi: 67, len: 4 },
+    { step: 52, midi: 71, len: 4 },
+    { step: 56, midi: 69, len: 8, vel: 1.05 }, // A4 (in)
+    // Phrase 4: "Oh Lord I want to be in that number" (bars 9-12)
+    { step: 66, midi: 71, len: 2 },
+    { step: 68, midi: 71, len: 2 },
+    { step: 70, midi: 69, len: 2 },
+    { step: 72, midi: 67, len: 5 },
+    { step: 78, midi: 67, len: 2 },
+    { step: 80, midi: 71, len: 4 },
+    { step: 84, midi: 74, len: 4 },
+    { step: 88, midi: 74, len: 2 },
+    { step: 90, midi: 72, len: 6, vel: 1.06 }, // C5 (number)
+    // Phrase 5: "When the saints go marching in!" (bars 13-16)
+    { step: 98, midi: 71, len: 2 },
+    { step: 100, midi: 72, len: 2 },
+    { step: 102, midi: 74, len: 4 },
+    { step: 106, midi: 71, len: 4 },
+    { step: 110, midi: 67, len: 4 },
+    { step: 114, midi: 69, len: 4 },
+    { step: 118, midi: 67, len: 9, vel: 1.12 }, // G4 (home!)
+  ],
+  chords: [
+    { step: 0, midis: [55, 59, 62], len: 8 }, // G
+    { step: 8, midis: [55, 59, 62], len: 8 },
+    { step: 16, midis: [55, 59, 62], len: 8 },
+    { step: 24, midis: [55, 59, 62], len: 8 },
+    { step: 32, midis: [55, 59, 62], len: 8 },
+    { step: 40, midis: [55, 59, 62], len: 8 },
+    { step: 48, midis: [55, 59, 62], len: 8 },
+    { step: 56, midis: [50, 57, 62], len: 8 }, // D
+    { step: 64, midis: [55, 59, 62], len: 8 },
+    { step: 72, midis: [55, 59, 62], len: 8 },
+    { step: 80, midis: [55, 59, 62], len: 8 },
+    { step: 88, midis: [48, 55, 60], len: 8 }, // C
+    { step: 96, midis: [48, 55, 60], len: 8 },
+    { step: 104, midis: [55, 59, 62], len: 8 },
+    { step: 112, midis: [50, 57, 62], len: 6 }, // D
+    { step: 118, midis: [55, 59, 62], len: 10 }, // G
+  ],
+  bass: [
+    { step: 0, midi: 43, len: 3 }, { step: 4, midi: 50, len: 3 },
+    { step: 8, midi: 43, len: 3 }, { step: 12, midi: 47, len: 3 },
+    { step: 16, midi: 43, len: 3 }, { step: 20, midi: 50, len: 3 },
+    { step: 24, midi: 43, len: 3 }, { step: 28, midi: 50, len: 3 },
+    { step: 32, midi: 43, len: 3 }, { step: 36, midi: 47, len: 3 },
+    { step: 40, midi: 43, len: 3 }, { step: 44, midi: 50, len: 3 },
+    { step: 48, midi: 43, len: 3 }, { step: 52, midi: 47, len: 3 },
+    { step: 56, midi: 50, len: 3 }, { step: 60, midi: 45, len: 3 },
+    { step: 64, midi: 43, len: 3 }, { step: 68, midi: 50, len: 3 },
+    { step: 72, midi: 43, len: 3 }, { step: 76, midi: 47, len: 3 },
+    { step: 80, midi: 43, len: 3 }, { step: 84, midi: 47, len: 3 },
+    { step: 88, midi: 48, len: 3 }, { step: 92, midi: 43, len: 3 },
+    { step: 96, midi: 48, len: 3 }, { step: 100, midi: 48, len: 3 },
+    { step: 104, midi: 43, len: 3 }, { step: 108, midi: 47, len: 3 },
+    { step: 112, midi: 50, len: 3 }, { step: 116, midi: 45, len: 2 },
+    { step: 118, midi: 43, len: 4 }, { step: 124, midi: 50, len: 3 },
+  ],
+  lyrics: [
+    { step: 0, text: 'Oh, when the saints...' },
+    { step: 16, text: 'Oh, when the saints...' },
+    { step: 32, text: 'Oh, when the saints go marching in!' },
+    { step: 64, text: 'Oh Lord, I want to be in that number...' },
+    { step: 96, text: 'When the saints go marching in!' },
+  ],
+};
+
+// ---------- SONG 2: "Ode to Joy" (Beethoven, Public Domain, Key of C Major, 126 BPM) ----------
+// 8th-note grid: 1 bar = 8 steps, 16 bars = 128 steps
+const ODE_TO_JOY: MusicTrackData = {
+  id: 'ode_to_joy',
+  title: 'Ode to Joy',
+  subtitle: 'Iconic Stadium Anthem',
+  bpm: 126,
+  stepMs: 238,
+  totalSteps: 128,
+  melody: [
+    // Bar 1: E E F G
+    { step: 0, midi: 64, len: 2 }, { step: 2, midi: 64, len: 2 }, { step: 4, midi: 65, len: 2 }, { step: 6, midi: 67, len: 2 },
+    // Bar 2: G F E D
+    { step: 8, midi: 67, len: 2 }, { step: 10, midi: 65, len: 2 }, { step: 12, midi: 64, len: 2 }, { step: 14, midi: 62, len: 2 },
+    // Bar 3: C C D E
+    { step: 16, midi: 60, len: 2 }, { step: 18, midi: 60, len: 2 }, { step: 20, midi: 62, len: 2 }, { step: 22, midi: 64, len: 2 },
+    // Bar 4: E. D D-
+    { step: 24, midi: 64, len: 3 }, { step: 27, midi: 62, len: 1 }, { step: 28, midi: 62, len: 4 },
+    // Bar 5: E E F G
+    { step: 32, midi: 64, len: 2 }, { step: 34, midi: 64, len: 2 }, { step: 36, midi: 65, len: 2 }, { step: 38, midi: 67, len: 2 },
+    // Bar 6: G F E D
+    { step: 40, midi: 67, len: 2 }, { step: 42, midi: 65, len: 2 }, { step: 44, midi: 64, len: 2 }, { step: 46, midi: 62, len: 2 },
+    // Bar 7: C C D E
+    { step: 48, midi: 60, len: 2 }, { step: 50, midi: 60, len: 2 }, { step: 52, midi: 62, len: 2 }, { step: 54, midi: 64, len: 2 },
+    // Bar 8: D. C C-
+    { step: 56, midi: 62, len: 3 }, { step: 59, midi: 60, len: 1 }, { step: 60, midi: 60, len: 4, vel: 1.08 },
+    // Bar 9: D D E C
+    { step: 64, midi: 62, len: 2 }, { step: 66, midi: 62, len: 2 }, { step: 68, midi: 64, len: 2 }, { step: 70, midi: 60, len: 2 },
+    // Bar 10: D E-F E C
+    { step: 72, midi: 62, len: 2 }, { step: 74, midi: 64, len: 1 }, { step: 75, midi: 65, len: 1 }, { step: 76, midi: 64, len: 2 }, { step: 78, midi: 60, len: 2 },
+    // Bar 11: D E-F E D
+    { step: 80, midi: 62, len: 2 }, { step: 82, midi: 64, len: 1 }, { step: 83, midi: 65, len: 1 }, { step: 84, midi: 64, len: 2 }, { step: 86, midi: 62, len: 2 },
+    // Bar 12: C D G3-
+    { step: 88, midi: 60, len: 2 }, { step: 90, midi: 62, len: 2 }, { step: 92, midi: 55, len: 4 },
+    // Bar 13: E E F G
+    { step: 96, midi: 64, len: 2 }, { step: 98, midi: 64, len: 2 }, { step: 100, midi: 65, len: 2 }, { step: 102, midi: 67, len: 2 },
+    // Bar 14: G F E D
+    { step: 104, midi: 67, len: 2 }, { step: 106, midi: 65, len: 2 }, { step: 108, midi: 64, len: 2 }, { step: 110, midi: 62, len: 2 },
+    // Bar 15: C C D E
+    { step: 112, midi: 60, len: 2 }, { step: 114, midi: 60, len: 2 }, { step: 116, midi: 62, len: 2 }, { step: 118, midi: 64, len: 2 },
+    // Bar 16: D. C C-
+    { step: 120, midi: 62, len: 3 }, { step: 123, midi: 60, len: 1 }, { step: 124, midi: 60, len: 4, vel: 1.12 },
+  ],
+  chords: [
+    { step: 0, midis: [48, 55, 60], len: 8 }, // C
+    { step: 8, midis: [55, 59, 62], len: 8 }, // G
+    { step: 16, midis: [48, 55, 60], len: 8 }, // C
+    { step: 24, midis: [55, 59, 62], len: 8 }, // G
+    { step: 32, midis: [48, 55, 60], len: 8 }, // C
+    { step: 40, midis: [55, 59, 62], len: 8 }, // G
+    { step: 48, midis: [48, 55, 60], len: 8 }, // C
+    { step: 56, midis: [55, 59, 62], len: 4 }, { step: 60, midis: [48, 55, 60], len: 4 },
+    { step: 64, midis: [55, 59, 62], len: 8 }, // G
+    { step: 72, midis: [55, 59, 62], len: 8 },
+    { step: 80, midis: [55, 59, 62], len: 8 },
+    { step: 88, midis: [53, 57, 60], len: 4 }, { step: 92, midis: [55, 59, 62], len: 4 },
+    { step: 96, midis: [48, 55, 60], len: 8 }, // C
+    { step: 104, midis: [55, 59, 62], len: 8 }, // G
+    { step: 112, midis: [48, 55, 60], len: 8 }, // C
+    { step: 120, midis: [55, 59, 62], len: 4 }, { step: 124, midis: [48, 55, 60], len: 4 },
+  ],
+  bass: [
+    { step: 0, midi: 48, len: 3 }, { step: 4, midi: 43, len: 3 },
+    { step: 8, midi: 43, len: 3 }, { step: 12, midi: 50, len: 3 },
+    { step: 16, midi: 48, len: 3 }, { step: 20, midi: 43, len: 3 },
+    { step: 24, midi: 43, len: 3 }, { step: 28, midi: 43, len: 3 },
+    { step: 32, midi: 48, len: 3 }, { step: 36, midi: 43, len: 3 },
+    { step: 40, midi: 43, len: 3 }, { step: 44, midi: 50, len: 3 },
+    { step: 48, midi: 48, len: 3 }, { step: 52, midi: 43, len: 3 },
+    { step: 56, midi: 43, len: 3 }, { step: 60, midi: 48, len: 3 },
+    { step: 64, midi: 43, len: 3 }, { step: 68, midi: 48, len: 3 },
+    { step: 72, midi: 43, len: 3 }, { step: 76, midi: 48, len: 3 },
+    { step: 80, midi: 43, len: 3 }, { step: 84, midi: 45, len: 3 },
+    { step: 88, midi: 41, len: 3 }, { step: 92, midi: 43, len: 3 },
+    { step: 96, midi: 48, len: 3 }, { step: 100, midi: 43, len: 3 },
+    { step: 104, midi: 43, len: 3 }, { step: 108, midi: 50, len: 3 },
+    { step: 112, midi: 48, len: 3 }, { step: 116, midi: 43, len: 3 },
+    { step: 120, midi: 43, len: 3 }, { step: 124, midi: 48, len: 4 },
+  ],
+  lyrics: [
+    { step: 0, text: 'Joyful, joyful, run the avenue...' },
+    { step: 32, text: 'Keep on sprinting, dodge the traffic...' },
+    { step: 64, text: 'Rise up higher, claim the trophy...' },
+    { step: 96, text: 'Race to victory, Ode to Joy!' },
+  ],
+};
+
+// ---------- SONG 3: "Campus Anthem" (Original Highlife/Afropop groove, C Major, 118 BPM) ----------
+const CAMPUS_ANTHEM: MusicTrackData = {
+  id: 'campus_anthem',
+  title: 'Campus Anthem',
+  subtitle: 'Original Highlife Groove',
+  bpm: 118,
+  stepMs: 254,
+  totalSteps: 64,
+  melody: [
+    { step: 0, midi: 72, len: 2 }, { step: 2, midi: 76, len: 2 }, { step: 4, midi: 74, len: 2 }, { step: 6, midi: 72, len: 2 },
+    { step: 8, midi: 69, len: 2 }, { step: 10, midi: 72, len: 2 }, { step: 12, midi: 74, len: 4 },
+    { step: 16, midi: 76, len: 2 }, { step: 18, midi: 79, len: 2 }, { step: 20, midi: 76, len: 2 }, { step: 22, midi: 74, len: 2 },
+    { step: 24, midi: 72, len: 4 }, { step: 28, midi: 69, len: 2 }, { step: 30, midi: 67, len: 2 },
+    { step: 32, midi: 69, len: 2 }, { step: 34, midi: 72, len: 2 }, { step: 36, midi: 76, len: 2 }, { step: 38, midi: 79, len: 2 },
+    { step: 40, midi: 81, len: 3 }, { step: 43, midi: 79, len: 1 }, { step: 44, midi: 76, len: 4 },
+    { step: 48, midi: 74, len: 2 }, { step: 50, midi: 76, len: 2 }, { step: 52, midi: 72, len: 2 }, { step: 54, midi: 74, len: 2 },
+    { step: 56, midi: 72, len: 6, vel: 1.08 },
+  ],
+  chords: [
+    { step: 0, midis: [48, 55, 60], len: 8 }, // C
+    { step: 8, midis: [45, 52, 57], len: 8 }, // Am
+    { step: 16, midis: [41, 48, 53], len: 8 }, // F
+    { step: 24, midis: [43, 50, 55], len: 8 }, // G
+    { step: 32, midis: [45, 52, 57], len: 8 }, // Am
+    { step: 40, midis: [41, 48, 53], len: 8 }, // F
+    { step: 48, midis: [43, 50, 55], len: 8 }, // G
+    { step: 56, midis: [48, 55, 60], len: 8 }, // C
+  ],
+  bass: [
+    { step: 0, midi: 48, len: 2 }, { step: 3, midi: 48, len: 2 }, { step: 6, midi: 43, len: 2 },
+    { step: 8, midi: 45, len: 2 }, { step: 11, midi: 45, len: 2 }, { step: 14, midi: 48, len: 2 },
+    { step: 16, midi: 41, len: 2 }, { step: 19, midi: 41, len: 2 }, { step: 22, midi: 45, len: 2 },
+    { step: 24, midi: 43, len: 2 }, { step: 27, midi: 43, len: 2 }, { step: 30, midi: 50, len: 2 },
+    { step: 32, midi: 45, len: 2 }, { step: 35, midi: 45, len: 2 }, { step: 38, midi: 48, len: 2 },
+    { step: 40, midi: 41, len: 2 }, { step: 43, midi: 41, len: 2 }, { step: 46, midi: 45, len: 2 },
+    { step: 48, midi: 43, len: 2 }, { step: 51, midi: 43, len: 2 }, { step: 54, midi: 47, len: 2 },
+    { step: 56, midi: 48, len: 4 }, { step: 61, midi: 55, len: 2 },
+  ],
+  lyrics: [
+    { step: 0, text: 'Run, run, down the campus road!' },
+    { step: 16, text: 'Grab the coins and beat the clock!' },
+    { step: 32, text: 'Oh-oh-oh, the lecturer is close!' },
+    { step: 48, text: 'Sprint all the way to number one!' },
+  ],
+};
+
+export const MUSIC_TRACKS: MusicTrackMeta[] = [
+  {
+    id: WHEN_THE_SAINTS.id,
+    title: WHEN_THE_SAINTS.title,
+    subtitle: WHEN_THE_SAINTS.subtitle,
+    bpm: WHEN_THE_SAINTS.bpm,
+    stepMs: WHEN_THE_SAINTS.stepMs,
+    totalSteps: WHEN_THE_SAINTS.totalSteps,
+  },
+  {
+    id: ODE_TO_JOY.id,
+    title: ODE_TO_JOY.title,
+    subtitle: ODE_TO_JOY.subtitle,
+    bpm: ODE_TO_JOY.bpm,
+    stepMs: ODE_TO_JOY.stepMs,
+    totalSteps: ODE_TO_JOY.totalSteps,
+  },
+  {
+    id: CAMPUS_ANTHEM.id,
+    title: CAMPUS_ANTHEM.title,
+    subtitle: CAMPUS_ANTHEM.subtitle,
+    bpm: CAMPUS_ANTHEM.bpm,
+    stepMs: CAMPUS_ANTHEM.stepMs,
+    totalSteps: CAMPUS_ANTHEM.totalSteps,
+  },
+];
+
+const TRACK_MAP: Record<MusicTrackId, MusicTrackData> = {
+  when_the_saints: WHEN_THE_SAINTS,
+  ode_to_joy: ODE_TO_JOY,
+  campus_anthem: CAMPUS_ANTHEM,
 };
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(1, value));
+}
+
+function isValidTrackId(raw: unknown): raw is MusicTrackId {
+  return raw === 'when_the_saints' || raw === 'ode_to_joy' || raw === 'campus_anthem';
 }
 
 function loadAudioSettings(): AudioSettings {
@@ -30,6 +338,9 @@ function loadAudioSettings(): AudioSettings {
           ? clamp01(parsed.musicVolume)
           : DEFAULT_SETTINGS.musicVolume,
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
+      trackId: isValidTrackId(parsed.trackId) ? parsed.trackId : DEFAULT_SETTINGS.trackId,
+      showLyrics:
+        typeof parsed.showLyrics === 'boolean' ? parsed.showLyrics : DEFAULT_SETTINGS.showLyrics,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -44,31 +355,29 @@ function saveAudioSettings(settings: AudioSettings): void {
   }
 }
 
-// Upbeat campus groove pattern (pentatonic marimba/kalimba notes in Hz, null = rest)
-const MELODY_PATTERN: (number | null)[] = [
-  523.25, null, 659.25, 587.33, 523.25, null, 392.0, null,
-  440.0, null, 523.25, 659.25, 587.33, null, 440.0, null,
-  523.25, null, 659.25, 783.99, 659.25, null, 587.33, null,
-  440.0, 523.25, null, 392.0, 329.63, null, 392.0, null,
-];
-
-const BASS_PATTERN: (number | null)[] = [
-  130.81, null, null, 130.81, null, null, 164.81, null,
-  110.0, null, null, 110.0, null, null, 130.81, null,
-  130.81, null, null, 130.81, null, null, 196.0, null,
-  110.0, null, null, 98.0, null, null, 130.81, null,
-];
+export interface NowPlayingState {
+  trackId: MusicTrackId;
+  title: string;
+  mode: MusicMode;
+  lyric: string;
+  active: boolean;
+  unlocked: boolean;
+}
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private settings: AudioSettings = loadAudioSettings();
 
   private musicTimer: number | null = null;
   private musicStep = 0;
   private musicActive = false;
   private musicPaused = false;
+  private musicMode: MusicMode = 'menu';
+  private currentLyric = '';
+  private nowPlayingListeners = new Set<(state: NowPlayingState) => void>();
 
   private ensureContext(allowWhenMuted = false): AudioContext | null {
     if (this.settings.muted && !allowWhenMuted) return null;
@@ -82,27 +391,71 @@ class SoundEngine {
         this.musicGain = this.ctx.createGain();
         this.sfxGain.connect(this.ctx.destination);
         this.musicGain.connect(this.ctx.destination);
+        this.buildNoiseBuffer(this.ctx);
         this.applyGainLevels();
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().then(() => this.emitNowPlaying()).catch(() => {});
     }
     return this.ctx;
+  }
+
+  private buildNoiseBuffer(ctx: AudioContext): void {
+    const len = Math.floor(ctx.sampleRate * 0.25);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buffer;
   }
 
   private applyGainLevels(): void {
     if (!this.ctx || !this.sfxGain || !this.musicGain) return;
     const now = this.ctx.currentTime;
     const targetSfx = this.settings.muted ? 0 : this.settings.sfxVolume;
+    const modeMul = this.musicMode === 'menu' ? 0.34 : 0.48;
     const targetMusic =
-      this.settings.muted || this.musicPaused ? 0 : this.settings.musicVolume * 0.42;
+      this.settings.muted || this.musicPaused || !this.musicActive
+        ? 0
+        : this.settings.musicVolume * modeMul;
     this.sfxGain.gain.setTargetAtTime(targetSfx, now, 0.02);
-    this.musicGain.gain.setTargetAtTime(targetMusic, now, 0.04);
+    this.musicGain.gain.setTargetAtTime(targetMusic, now, 0.06);
+  }
+
+  private emitNowPlaying(): void {
+    const track = TRACK_MAP[this.settings.trackId];
+    const snapshot: NowPlayingState = {
+      trackId: track.id,
+      title: track.title,
+      mode: this.musicMode,
+      lyric: this.currentLyric,
+      active: this.musicActive && !this.musicPaused && !this.settings.muted && this.settings.musicVolume > 0.005,
+      unlocked: Boolean(this.ctx && this.ctx.state === 'running'),
+    };
+    this.nowPlayingListeners.forEach((cb) => cb(snapshot));
+  }
+
+  public subscribeNowPlaying(cb: (state: NowPlayingState) => void): () => void {
+    this.nowPlayingListeners.add(cb);
+    const track = TRACK_MAP[this.settings.trackId];
+    cb({
+      trackId: track.id,
+      title: track.title,
+      mode: this.musicMode,
+      lyric: this.currentLyric,
+      active: this.musicActive && !this.musicPaused && !this.settings.muted && this.settings.musicVolume > 0.005,
+      unlocked: Boolean(this.ctx && this.ctx.state === 'running'),
+    });
+    return () => {
+      this.nowPlayingListeners.delete(cb);
+    };
   }
 
   public unlock(): void {
     this.ensureContext(true);
+    this.emitNowPlaying();
   }
 
   public getSettings(): AudioSettings {
@@ -113,6 +466,7 @@ class SoundEngine {
     this.settings = { ...this.settings, muted };
     saveAudioSettings(this.settings);
     this.applyGainLevels();
+    this.emitNowPlaying();
   }
 
   public isMuted(): boolean {
@@ -139,91 +493,307 @@ class SoundEngine {
     };
     saveAudioSettings(this.settings);
     this.applyGainLevels();
+    this.emitNowPlaying();
   }
 
-  // ---------- BACKGROUND MUSIC LOOP ----------
+  public setShowLyrics(show: boolean): void {
+    this.settings = { ...this.settings, showLyrics: show };
+    saveAudioSettings(this.settings);
+    this.emitNowPlaying();
+  }
 
-  public startMusic(): void {
-    this.musicActive = true;
-    this.musicPaused = false;
-    this.ensureContext(true);
-    this.applyGainLevels();
-    if (this.musicTimer !== null) return;
+  public setTrack(trackId: MusicTrackId): void {
+    if (!isValidTrackId(trackId)) return;
+    this.settings = { ...this.settings, trackId };
+    saveAudioSettings(this.settings);
+    this.musicStep = 0;
+    this.currentLyric = TRACK_MAP[trackId].lyrics[0]?.text ?? '';
+    if (this.musicActive) {
+      this.restartMusicScheduler();
+    }
+    this.emitNowPlaying();
+  }
 
-    const stepMs = 155; // ~97 BPM upbeat sixteenth groove
+  public nextTrack(): MusicTrackId {
+    const idx = MUSIC_TRACKS.findIndex((t) => t.id === this.settings.trackId);
+    const next = MUSIC_TRACKS[(idx + 1) % MUSIC_TRACKS.length].id;
+    this.setTrack(next);
+    return next;
+  }
+
+  // ---------- SING-ALONG MUSIC ENGINE ----------
+
+  private playLeadNote(ctx: AudioContext, dest: AudioNode, now: number, freq: number, durSec: number, vel: number, isPlay: boolean): void {
+    // Layered vocal-like brass/marimba lead with warm vibrato so players can sing along easily!
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc1.type = isPlay ? 'triangle' : 'sine';
+    osc2.type = isPlay ? 'sawtooth' : 'triangle';
+    osc1.frequency.setValueAtTime(freq, now);
+    osc2.frequency.setValueAtTime(freq * 1.003, now); // slight warm chorus detune
+
+    // Subtle singing vibrato on longer held notes
+    if (durSec >= 0.42) {
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(5.2, now);
+      lfoGain.gain.setValueAtTime(freq * 0.008, now);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc1.frequency);
+      lfoGain.connect(osc2.frequency);
+      lfo.start(now + 0.08);
+      lfo.stop(now + durSec + 0.06);
+    }
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isPlay ? 2600 : 1850, now);
+    filter.frequency.exponentialRampToValueAtTime(isPlay ? 1350 : 950, now + durSec);
+
+    const osc2Mix = ctx.createGain();
+    osc2Mix.gain.setValueAtTime(isPlay ? 0.24 : 0.14, now);
+
+    const peak = (isPlay ? 0.28 : 0.22) * vel;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.018);
+    gain.gain.setValueAtTime(peak * 0.82, now + Math.max(0.04, durSec * 0.68));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durSec + 0.05);
+
+    osc1.connect(filter);
+    osc2.connect(osc2Mix);
+    osc2Mix.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + durSec + 0.06);
+    osc2.stop(now + durSec + 0.06);
+  }
+
+  private playChordStab(ctx: AudioContext, dest: AudioNode, now: number, midis: number[], durSec: number, isPlay: boolean): void {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isPlay ? 1150 : 880, now);
+
+    const gain = ctx.createGain();
+    const peak = isPlay ? 0.065 : 0.055;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durSec);
+
+    filter.connect(gain);
+    gain.connect(dest);
+
+    for (const midi of midis) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(midiToFreq(midi), now);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + durSec + 0.02);
+    }
+  }
+
+  private playBassNote(ctx: AudioContext, dest: AudioNode, now: number, freq: number, durSec: number, isPlay: boolean): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    const peak = isPlay ? 0.34 : 0.22;
+    gain.gain.setValueAtTime(peak, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durSec);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + durSec + 0.02);
+  }
+
+  private playKick(ctx: AudioContext, dest: AudioNode, now: number, level = 0.42): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+    gain.gain.setValueAtTime(level, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  private playSnareClap(ctx: AudioContext, dest: AudioNode, now: number, level = 0.16): void {
+    if (!this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2100, now);
+    filter.Q.value = 1.2;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(level, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest);
+    src.start(now);
+    src.stop(now + 0.1);
+  }
+
+  private playShaker(ctx: AudioContext, dest: AudioNode, now: number, level = 0.055): void {
+    if (!this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(5800, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(level, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+
+    src.connect(hp);
+    hp.connect(gain);
+    gain.connect(dest);
+    src.start(now);
+    src.stop(now + 0.036);
+  }
+
+  private restartMusicScheduler(): void {
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+
+    const track = TRACK_MAP[this.settings.trackId];
+    const stepSec = track.stepMs / 1000;
+
     this.musicTimer = window.setInterval(() => {
-      if (!this.musicActive || this.musicPaused || this.settings.muted || this.settings.musicVolume <= 0.005) {
+      if (
+        !this.musicActive ||
+        this.musicPaused ||
+        this.settings.muted ||
+        this.settings.musicVolume <= 0.005
+      ) {
         return;
       }
       const ctx = this.ctx;
       const dest = this.musicGain;
       if (!ctx || !dest || ctx.state !== 'running') return;
 
-      const idx = this.musicStep % MELODY_PATTERN.length;
+      const idx = this.musicStep % track.totalSteps;
       this.musicStep++;
       const now = ctx.currentTime;
+      const isPlay = this.musicMode === 'play';
 
-      // Marimba melody pluck
-      const melFreq = MELODY_PATTERN[idx];
-      if (melFreq !== null) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(melFreq, now);
-        gain.gain.setValueAtTime(0.24, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-        osc.connect(gain);
-        gain.connect(dest);
-        osc.start(now);
-        osc.stop(now + 0.15);
-      }
-
-      // Warm bass pulse
-      const bassFreq = BASS_PATTERN[idx];
-      if (bassFreq !== null) {
-        const bass = ctx.createOscillator();
-        const bGain = ctx.createGain();
-        bass.type = 'sine';
-        bass.frequency.setValueAtTime(bassFreq, now);
-        bGain.gain.setValueAtTime(0.28, now);
-        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-        bass.connect(bGain);
-        bGain.connect(dest);
-        bass.start(now);
-        bass.stop(now + 0.25);
-      }
-
-      // Subtle off-beat shaker tick
-      if (idx % 2 === 1) {
-        const tickLen = Math.floor(ctx.sampleRate * 0.025);
-        const buffer = ctx.createBuffer(1, tickLen, ctx.sampleRate);
-        const data = buffer.getChannelData(0);
-        for (let i = 0; i < tickLen; i++) {
-          data[i] = (Math.random() * 2 - 1) * (1 - i / tickLen);
+      // Lyric cue update
+      for (const cue of track.lyrics) {
+        if (cue.step === idx && cue.text !== this.currentLyric) {
+          this.currentLyric = cue.text;
+          this.emitNowPlaying();
+          break;
         }
-        const noise = ctx.createBufferSource();
-        noise.buffer = buffer;
-
-        const hp = ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.setValueAtTime(5200, now);
-
-        const sGain = ctx.createGain();
-        sGain.gain.setValueAtTime(idx % 4 === 3 ? 0.09 : 0.045, now);
-        sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
-
-        noise.connect(hp);
-        hp.connect(sGain);
-        sGain.connect(dest);
-        noise.start(now);
-        noise.stop(now + 0.028);
       }
-    }, stepMs);
+
+      // Sing-along lead melody
+      for (const note of track.melody) {
+        if (note.step === idx) {
+          this.playLeadNote(
+            ctx,
+            dest,
+            now,
+            midiToFreq(note.midi),
+            Math.max(0.14, note.len * stepSec * 0.92),
+            note.vel ?? 1,
+            isPlay,
+          );
+        }
+      }
+
+      // Warm chords (played on bar/change + light offbeat bounce during play)
+      for (const chord of track.chords) {
+        if (chord.step === idx) {
+          this.playChordStab(
+            ctx,
+            dest,
+            now,
+            chord.midis,
+            Math.max(0.24, chord.len * stepSec * (isPlay ? 0.55 : 0.85)),
+            isPlay,
+          );
+        }
+      }
+
+      // Bassline
+      for (const bassNote of track.bass) {
+        if (bassNote.step === idx) {
+          this.playBassNote(
+            ctx,
+            dest,
+            now,
+            midiToFreq(bassNote.midi),
+            Math.max(0.18, bassNote.len * stepSec * 0.92),
+            isPlay,
+          );
+        }
+      }
+
+      // Drums: gentle shaker in menu; full energizing groove during runs!
+      if (isPlay) {
+        if (idx % 2 === 0 && (idx % 4 === 0)) {
+          this.playKick(ctx, dest, now, idx % 8 === 0 ? 0.44 : 0.34);
+        }
+        if (idx % 8 === 2 || idx % 8 === 6) {
+          this.playSnareClap(ctx, dest, now, 0.14);
+        }
+        if (idx % 2 === 1) {
+          this.playShaker(ctx, dest, now, 0.065);
+        }
+      } else {
+        if (idx % 4 === 2) {
+          this.playShaker(ctx, dest, now, 0.032);
+        }
+      }
+    }, track.stepMs);
+  }
+
+  public startMusic(mode: MusicMode = 'play'): void {
+    const modeChanged = this.musicMode !== mode;
+    this.musicMode = mode;
+    this.musicActive = true;
+    this.musicPaused = false;
+    this.ensureContext(true);
+    this.applyGainLevels();
+    if (!this.currentLyric) {
+      this.currentLyric = TRACK_MAP[this.settings.trackId].lyrics[0]?.text ?? '';
+    }
+    if (this.musicTimer === null) {
+      this.restartMusicScheduler();
+    } else if (modeChanged) {
+      this.applyGainLevels();
+    }
+    this.emitNowPlaying();
+  }
+
+  public setMusicMode(mode: MusicMode): void {
+    if (this.musicMode === mode) return;
+    this.musicMode = mode;
+    this.applyGainLevels();
+    this.emitNowPlaying();
   }
 
   public setMusicPaused(paused: boolean): void {
     this.musicPaused = paused;
     this.applyGainLevels();
+    this.emitNowPlaying();
   }
 
   public stopMusic(): void {
@@ -235,9 +805,104 @@ class SoundEngine {
       this.musicTimer = null;
     }
     this.applyGainLevels();
+    this.emitNowPlaying();
   }
 
-  // ---------- SOUND EFFECTS ----------
+  // ---------- UI & HOME PAGE SOUND EFFECTS ----------
+
+  public playUiClick(): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(680, now + 0.045);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  public playUiOpen(): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.04;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.075, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+  }
+
+  public playCountdownTick(isGo: boolean): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    if (isGo) {
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.11, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(now);
+        osc.stop(now + 0.38);
+      });
+      return;
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, now);
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  public playNewLeaderFanfare(): void {
+    const ctx = this.ensureContext();
+    const dest = this.sfxGain;
+    if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
+    const times = [0, 0.09, 0.18, 0.27, 0.42, 0.52];
+    notes.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + times[i];
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(i === notes.length - 1 ? 0.18 : 0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (i === notes.length - 1 ? 0.6 : 0.22));
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.65);
+    });
+  }
+
+  // ---------- GAMEPLAY SOUND EFFECTS ----------
 
   public playSfxPreview(): void {
     this.playCoin();
@@ -560,7 +1225,6 @@ class SoundEngine {
     const now = ctx.currentTime;
 
     if (kind === 'speed') {
-      // Turbo energy surge whoosh + chord
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sawtooth';
@@ -594,7 +1258,6 @@ class SoundEngine {
         c.stop(t + 0.32);
       });
     } else if (kind === 'magnet') {
-      // Resonant magnetic hum + bright shimmer
       const hum = ctx.createOscillator();
       const hg = ctx.createGain();
       hum.type = 'sine';
@@ -622,7 +1285,6 @@ class SoundEngine {
         s.stop(t + 0.24);
       });
     } else if (kind === 'freeze') {
-      // Crystalline icy time-slow sweep + glass chimes
       const sweep = ctx.createOscillator();
       const sg = ctx.createGain();
       sweep.type = 'sine';
@@ -697,7 +1359,6 @@ class SoundEngine {
     const dest = this.sfxGain;
     if (!ctx || !dest || this.settings.sfxVolume <= 0.005) return;
     const now = ctx.currentTime;
-    // Double short Ghana Trotro horn beep-beep!
     for (const offset of [0, 0.15]) {
       for (const freq of [340, 428]) {
         const osc = ctx.createOscillator();

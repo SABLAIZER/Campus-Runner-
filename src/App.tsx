@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
+  Award,
   Check,
   Coins,
   Crown,
@@ -13,12 +14,14 @@ import {
   LogIn,
   LogOut,
   Magnet,
+  Music,
   Pause,
   Play,
   RotateCcw,
   Settings,
   Share2,
   Shirt,
+  SkipForward,
   Snowflake,
   Trophy,
   Users,
@@ -34,8 +37,14 @@ import { LoginPage } from './components/LoginPage';
 import { MissionsModal } from './components/MissionsModal';
 import { RaceLobbyModal } from './components/RaceLobbyModal';
 import { ScoreCardModal } from './components/ScoreCardModal';
+import { TrophyRoomModal } from './components/TrophyRoomModal';
 import { auth } from './firebase';
-import { AudioSettings, soundEngine } from './game/audio';
+import {
+  AudioSettings,
+  MusicTrackId,
+  NowPlayingState,
+  soundEngine,
+} from './game/audio';
 import {
   CampusRunnerEngine,
   HudSnapshot,
@@ -44,16 +53,31 @@ import {
 } from './game/CampusRunnerEngine';
 import { RaceClient } from './game/raceClient';
 import type { RaceRoomSnapshot } from './game/raceTypes';
-import { publishLeaderboardScore } from './game/leaderboard';
+import {
+  LeaderboardEntry,
+  publishLeaderboardScore,
+  subscribeGlobalLeader,
+} from './game/leaderboard';
 import {
   loadOrCreatePlayerProfile,
   saveRunFinishedToCloud,
   saveSkinStateToCloud,
 } from './game/playerSync';
 import {
+  AchievementsState,
+  applyRunToAchievements,
+  claimAchievementReward,
+  countClaimableAchievements,
+  loadAchievements,
+  recordRaceWinAchievement,
+} from './game/achievements';
+import {
+  ALL_CLEAR_BONUS_COINS,
   applyRunToDailyMissions,
+  countReadyMissionRewards,
   DailyMissionsState,
   getPowerUpDuration,
+  getTodayKey,
   getUpgradeCost,
   loadDailyMissions,
   loadPowerUpUpgrades,
@@ -110,14 +134,31 @@ function CampusRunnerApp() {
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => soundEngine.getSettings());
+  const [nowPlaying, setNowPlaying] = useState<NowPlayingState>({
+    trackId: soundEngine.getSettings().trackId,
+    title: 'When The Saints',
+    mode: 'menu',
+    lyric: '',
+    active: false,
+    unlocked: false,
+  });
+  const [globalLeader, setGlobalLeader] = useState<LeaderboardEntry | null>(null);
+  const globalLeaderRef = useRef<LeaderboardEntry | null>(null);
+  const [isNewGlobalLeader, setIsNewGlobalLeader] = useState(false);
+  const lastCountdownRef = useRef<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skinsOpen, setSkinsOpen] = useState(false);
   const [lockerTab, setLockerTab] = useState<LockerTab>('character');
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
+  const [trophiesOpen, setTrophiesOpen] = useState(false);
   const [scoreCardOpen, setScoreCardOpen] = useState(false);
   const [lastRunSummary, setLastRunSummary] = useState<RunFinishedSummary | null>(null);
   const [missionsState, setMissionsState] = useState<DailyMissionsState>(() => loadDailyMissions());
+  const [achievementsState, setAchievementsState] = useState<AchievementsState>(() =>
+    loadAchievements(),
+  );
+  const [newTrophyNames, setNewTrophyNames] = useState<string[]>([]);
   const [upgradesState, setUpgradesState] = useState<PowerUpUpgradeState>(() => loadPowerUpUpgrades());
   const [contextLost, setContextLost] = useState(false);
   const [activeToast, setActiveToast] = useState<HudSnapshot['pickupToast']>(null);
@@ -183,11 +224,43 @@ function CampusRunnerApp() {
           powerUpsUsed: summary.powerUpsUsed,
           elapsedSeconds: summary.elapsedSeconds,
           maxCombo: summary.maxCombo,
+          trotrosDodged: summary.trotrosDodged,
+          giftsOpened: summary.giftsOpened,
         });
         setMissionsState(state);
 
+        const achResult = applyRunToAchievements({
+          score: summary.score,
+          runCoins: summary.runCoins,
+          powerUpsUsed: summary.powerUpsUsed,
+          elapsedSeconds: summary.elapsedSeconds,
+          maxCombo: summary.maxCombo,
+          trotrosDodged: summary.trotrosDodged,
+          obstaclesDodged: summary.obstaclesDodged,
+          giftsOpened: summary.giftsOpened,
+        });
+        setAchievementsState(achResult.state);
+        setNewTrophyNames(achResult.newlyUnlocked.map((t) => t.title));
+        if (achResult.newlyUnlocked.length > 0) {
+          soundEngine.playUnlock();
+        }
+
         const activeUser = userRef.current;
         if (!activeUser) return;
+
+        // Celebrate overtaking the #1 Global Leader!
+        const currentLeader = globalLeaderRef.current;
+        if (
+          summary.bestScore > 0 &&
+          (!currentLeader || summary.bestScore > currentLeader.bestScore) &&
+          (!currentLeader || currentLeader.uid !== activeUser.uid)
+        ) {
+          setIsNewGlobalLeader(true);
+          soundEngine.playNewLeaderFanfare();
+        } else {
+          setIsNewGlobalLeader(false);
+        }
+
         void saveRunFinishedToCloud(
           activeUser.uid,
           summary.bestScore,
@@ -273,6 +346,12 @@ function CampusRunnerApp() {
               client.sendEliminated(score, coins, distance);
             },
           });
+        } else if (room.status === 'finished' && prevStatus !== 'finished') {
+          if (room.winnerId !== null && room.winnerId === myId) {
+            const winAch = recordRaceWinAchievement();
+            setAchievementsState(winAch.state);
+            soundEngine.playNewLeaderFanfare();
+          }
         } else if (room.status === 'lobby' && (prevStatus === 'finished' || prevStatus === 'countdown')) {
           engineRef.current?.endRace();
           engineRef.current?.goHome();
@@ -313,11 +392,20 @@ function CampusRunnerApp() {
     }
     const updateTick = () => {
       const remMs = (raceRoom.countdownEndsAt ?? 0) - Date.now();
-      setRaceCountdownSec(remMs > 0 ? Math.ceil(remMs / 1000) : 0);
+      const nextSec = remMs > 0 ? Math.ceil(remMs / 1000) : 0;
+      setRaceCountdownSec(nextSec);
+      if (lastCountdownRef.current !== nextSec && nextSec >= 0 && nextSec <= 3) {
+        lastCountdownRef.current = nextSec;
+        soundEngine.playCountdownTick(nextSec === 0);
+      }
     };
+    lastCountdownRef.current = null;
     updateTick();
     const id = window.setInterval(updateTick, 100);
-    return () => window.clearInterval(id);
+    return () => {
+      lastCountdownRef.current = null;
+      window.clearInterval(id);
+    };
   }, [raceRoom]);
 
   useEffect(() => {
@@ -411,10 +499,34 @@ function CampusRunnerApp() {
   const handleMusicVolumeChange = (volume: number) => {
     soundEngine.unlock();
     soundEngine.setMusicVolume(volume);
+    soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
     setAudioSettings(soundEngine.getSettings());
   };
 
+  const handleTrackChange = (trackId: MusicTrackId) => {
+    soundEngine.unlock();
+    soundEngine.setTrack(trackId);
+    soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    setAudioSettings(soundEngine.getSettings());
+    soundEngine.playUiClick();
+  };
+
+  const handleNextTrack = () => {
+    soundEngine.unlock();
+    soundEngine.nextTrack();
+    soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    setAudioSettings(soundEngine.getSettings());
+    soundEngine.playUiClick();
+  };
+
+  const handleToggleLyrics = (show: boolean) => {
+    soundEngine.setShowLyrics(show);
+    setAudioSettings(soundEngine.getSettings());
+    soundEngine.playUiClick();
+  };
+
   const handleTogglePause = () => {
+    soundEngine.playUiClick();
     engineRef.current?.togglePause();
   };
 
@@ -441,6 +553,10 @@ function CampusRunnerApp() {
   };
 
   const handlePlay = () => {
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    setIsNewGlobalLeader(false);
+    setNewTrophyNames([]);
     if (raceRoomRef.current) {
       raceClientRef.current?.leaveRoom();
       raceRoomRef.current = null;
@@ -450,6 +566,7 @@ function CampusRunnerApp() {
     setSettingsOpen(false);
     setLeaderboardOpen(false);
     setMissionsOpen(false);
+    setTrophiesOpen(false);
     setScoreCardOpen(false);
     setRaceOpen(false);
     openSkins(false);
@@ -457,6 +574,7 @@ function CampusRunnerApp() {
   };
 
   const handleHome = () => {
+    soundEngine.playUiClick();
     if (raceRoomRef.current) {
       raceClientRef.current?.leaveRoom();
       raceRoomRef.current = null;
@@ -465,6 +583,7 @@ function CampusRunnerApp() {
       setRaceLiveMap({});
     }
     setSettingsOpen(false);
+    setTrophiesOpen(false);
     setScoreCardOpen(false);
     setRaceOpen(false);
     openSkins(false);
@@ -473,9 +592,11 @@ function CampusRunnerApp() {
 
   const handleOpenRace = () => {
     soundEngine.unlock();
+    soundEngine.playUiOpen();
     setSettingsOpen(false);
     setLeaderboardOpen(false);
     setMissionsOpen(false);
+    setTrophiesOpen(false);
     setScoreCardOpen(false);
     openSkins(false);
     setRaceError(null);
@@ -541,6 +662,52 @@ function CampusRunnerApp() {
     saveDailyMissions(nextState);
     setMissionsState(nextState);
     engineRef.current?.addCoins(target.reward);
+    soundEngine.playMissionClaim();
+  };
+
+  const handleClaimDailyChallenge = () => {
+    const ch = missionsState.dailyChallenge;
+    if (ch.claimed || ch.progress < ch.target) return;
+    const today = getTodayKey();
+    const nextStreak =
+      missionsState.lastStreakDate === today
+        ? missionsState.challengeStreak
+        : missionsState.challengeStreak + 1;
+    const nextState: DailyMissionsState = {
+      ...missionsState,
+      dailyChallenge: { ...ch, claimed: true },
+      challengeStreak: nextStreak,
+      lastStreakDate: today,
+    };
+    saveDailyMissions(nextState);
+    setMissionsState(nextState);
+    engineRef.current?.addCoins(ch.reward);
+    soundEngine.playGiftOpen();
+  };
+
+  const handleClaimAllClear = () => {
+    if (
+      missionsState.allClearClaimed ||
+      !missionsState.missions.every((m) => m.progress >= m.target)
+    ) {
+      return;
+    }
+    const nextState: DailyMissionsState = {
+      ...missionsState,
+      allClearClaimed: true,
+    };
+    saveDailyMissions(nextState);
+    setMissionsState(nextState);
+    engineRef.current?.addCoins(ALL_CLEAR_BONUS_COINS);
+    soundEngine.playNewLeaderFanfare();
+  };
+
+  const handleClaimAchievement = (achievementId: string) => {
+    const { state, reward } = claimAchievementReward(achievementId);
+    if (reward <= 0) return;
+    setAchievementsState(state);
+    engineRef.current?.addCoins(reward);
+    soundEngine.playMissionClaim();
   };
 
   const handleUpgradePowerUp = (kind: UpgradeKind) => {
@@ -567,6 +734,7 @@ function CampusRunnerApp() {
   const handleRequestSignIn = () => {
     setLeaderboardOpen(false);
     setMissionsOpen(false);
+    setTrophiesOpen(false);
     setSettingsOpen(false);
     setRaceOpen(false);
     if (raceRoomRef.current) {
@@ -586,6 +754,7 @@ function CampusRunnerApp() {
     setSettingsOpen(false);
     setLeaderboardOpen(false);
     setMissionsOpen(false);
+    setTrophiesOpen(false);
     setScoreCardOpen(false);
     setRaceOpen(false);
     if (raceRoomRef.current) {
@@ -628,14 +797,55 @@ function CampusRunnerApp() {
     raceClientRef.current?.updateProfile(displayName, hud.selectedSkin);
   }, [raceRoom?.status, displayName, hud.selectedSkin]);
 
+  // Subscribe to live Now Playing music state
+  useEffect(() => {
+    return soundEngine.subscribeNowPlaying((state) => {
+      setNowPlaying(state);
+    });
+  }, []);
+
+  // Auto-start warm Home Page sing-along music after the first user gesture
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const startMenuAudio = () => {
+      soundEngine.unlock();
+      if (hud.phase === 'start' && !audioSettings.muted && audioSettings.musicVolume > 0.005) {
+        soundEngine.startMusic('menu');
+      }
+    };
+    startMenuAudio();
+    window.addEventListener('pointerdown', startMenuAudio, { once: true, passive: true });
+    window.addEventListener('keydown', startMenuAudio, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', startMenuAudio);
+      window.removeEventListener('keydown', startMenuAudio);
+    };
+  }, [isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Subscribe to live #1 Global Leader on Home Page
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const unsub = subscribeGlobalLeader(
+      (leader) => {
+        globalLeaderRef.current = leader;
+        setGlobalLeader(leader);
+      },
+      () => {
+        // Keep Home Page clean if leaderboard is briefly unavailable
+      },
+    );
+    return () => {
+      unsub();
+    };
+  }, [isAuthenticated]);
+
   const initials = displayName
     .split(/\s+/)
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('');
-  const unclaimedMissionsCount = missionsState.missions.filter(
-    (m) => !m.claimed && m.progress >= m.target,
-  ).length;
+  const unclaimedMissionsCount = countReadyMissionRewards(missionsState);
+  const claimableTrophiesCount = countClaimableAchievements(achievementsState);
 
   const toastColorClass =
     activeToast?.color === 'gold'
@@ -1032,7 +1242,10 @@ function CampusRunnerApp() {
             <div className="flex flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap sm:gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setLeaderboardOpen(true)}
+                onClick={() => {
+                  soundEngine.playUiOpen();
+                  setLeaderboardOpen(true);
+                }}
                 aria-label="Global leaderboard"
                 title="Global leaderboard"
                 className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
@@ -1043,11 +1256,34 @@ function CampusRunnerApp() {
               <button
                 type="button"
                 onClick={() => {
+                  soundEngine.playUiOpen();
+                  setAchievementsState(loadAchievements());
+                  setTrophiesOpen(true);
+                }}
+                aria-label="Achievements trophy room"
+                title="Trophy Room"
+                className="relative flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+              >
+                <Award className="h-4.5 w-4.5 sm:h-5 sm:w-5" aria-hidden="true" />
+                {claimableTrophiesCount > 0 && (
+                  <span
+                    aria-label={`${claimableTrophiesCount} trophy reward ready`}
+                    className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950"
+                  >
+                    {claimableTrophiesCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiOpen();
                   setMissionsState(loadDailyMissions());
                   setMissionsOpen(true);
                 }}
-                aria-label="Daily missions"
-                title="Daily missions"
+                aria-label="Daily challenge and missions"
+                title="Daily Challenge & Missions"
                 className="relative flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-emerald-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
               >
                 <ListChecks className="h-4.5 w-4.5 sm:h-5 sm:w-5" aria-hidden="true" />
@@ -1063,7 +1299,10 @@ function CampusRunnerApp() {
 
               <button
                 type="button"
-                onClick={() => openSkins(!skinsOpen)}
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  openSkins(!skinsOpen);
+                }}
                 className={`inline-flex h-10 sm:h-11 items-center gap-2 rounded-xl border px-3 sm:px-4 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   skinsOpen
                     ? 'border-emerald-400/60 bg-emerald-500 text-slate-950'
@@ -1142,13 +1381,39 @@ function CampusRunnerApp() {
                 Sprint down the campus avenue. Dodge Trotros, leap potholes, slide under barriers, and outrun the angry lecturer.
               </p>
 
+              {globalLeader && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiOpen();
+                    setLeaderboardOpen(true);
+                  }}
+                  className="mt-4 inline-flex items-center gap-2.5 rounded-xl border border-amber-400/50 bg-slate-950/88 px-3.5 py-2 text-left shadow-lg hover:bg-slate-900 transition-colors cursor-pointer"
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-amber-400 text-slate-950">
+                    <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <div className="leading-tight">
+                    <div className="text-[9px] font-extrabold uppercase tracking-widest text-amber-300">
+                      Global Leader · #1
+                    </div>
+                    <div className="flex items-center gap-2 text-xs font-bold text-white">
+                      <span className="max-w-[140px] truncate">{globalLeader.displayName}</span>
+                      <span className="font-score text-amber-300 tabular-nums">
+                        {globalLeader.bestScore.toLocaleString()} PTS
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              )}
+
               {hud.bestScore > 0 && (
-                <div className="mt-3 font-score text-sm font-semibold text-amber-300">
-                  BEST SCORE · {hud.bestScore.toLocaleString()}
+                <div className="mt-2.5 font-score text-xs sm:text-sm font-semibold text-emerald-300">
+                  YOUR BEST · {hud.bestScore.toLocaleString()}
                 </div>
               )}
 
-              <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
                   onClick={handlePlay}
@@ -1169,7 +1434,10 @@ function CampusRunnerApp() {
 
                 <button
                   type="button"
-                  onClick={() => openSkins(true, 'character')}
+                  onClick={() => {
+                    soundEngine.playUiOpen();
+                    openSkins(true, 'character');
+                  }}
                   className="inline-flex items-center justify-center gap-2.5 rounded-2xl border border-white/20 bg-slate-950/85 px-6 py-4 font-display text-lg font-bold text-white hover:bg-slate-900 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
                 >
                   <Users className="h-5 w-5 text-amber-300" aria-hidden="true" />
@@ -1181,13 +1449,74 @@ function CampusRunnerApp() {
             <div className="my-auto" />
           )}
 
-          {/* Bottom Area: Guide OR Interactive Skins Locker */}
+          {/* Bottom Area: Now Playing Music Bar + Guide OR Interactive Skins Locker */}
           {!skinsOpen ? (
-            <div className="w-full max-w-3xl rounded-2xl border border-white/15 bg-slate-950/85 px-5 py-3.5 text-xs sm:text-sm text-slate-200">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-                <div>
-                  <div className="font-bold text-amber-300">Gold Coins</div>
-                  <div className="text-slate-300">Unlock rare runners</div>
+            <div className="flex w-full max-w-3xl flex-col items-center gap-2.5">
+              {/* Compact Home Page Sing-Along Music Bar */}
+              <div className="pointer-events-auto flex w-full max-w-md items-center justify-between gap-2.5 rounded-xl border border-amber-400/35 bg-slate-950/90 px-3.5 py-2 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    if (audioSettings.muted) {
+                      soundEngine.setMuted(false);
+                      soundEngine.startMusic('menu');
+                      setAudioSettings(soundEngine.getSettings());
+                    } else if (!nowPlaying.active) {
+                      soundEngine.startMusic('menu');
+                    } else {
+                      soundEngine.playUiClick();
+                      setSettingsOpen(true);
+                    }
+                  }}
+                  className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                >
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                      nowPlaying.active
+                        ? 'bg-amber-400/20 text-amber-300'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Music className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate font-display text-xs font-extrabold text-white">
+                        {nowPlaying.title}
+                      </span>
+                      {nowPlaying.active && (
+                        <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                      )}
+                    </div>
+                    <div className="truncate text-[11px] text-amber-200/85">
+                      {nowPlaying.active
+                        ? audioSettings.showLyrics && nowPlaying.lyric
+                          ? `♪ ${nowPlaying.lyric}`
+                          : 'Playing campus groove'
+                        : 'Tap to play sing-along music'}
+                    </div>
+                  </div>
+                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleNextTrack}
+                    aria-label="Next song"
+                    title="Next song"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 text-[11px] font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Next</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="w-full rounded-2xl border border-white/15 bg-slate-950/85 px-5 py-3.5 text-xs sm:text-sm text-slate-200">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                  <div>
+                    <div className="font-bold text-amber-300">Gold Coins</div>
+                    <div className="text-slate-300">Unlock rare runners</div>
                 </div>
                 <div>
                   <div className="font-bold text-cyan-300">Energy & Magnet</div>
@@ -1203,6 +1532,7 @@ function CampusRunnerApp() {
                     Mystery Gift
                   </div>
                   <div className="text-slate-300">Jackpot coins & surprises</div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1571,10 +1901,36 @@ function CampusRunnerApp() {
         );
       })()}
 
+      {/* SUBTLE IN-GAME SING-ALONG LYRIC CUE */}
+      {isAuthenticated &&
+        hud.phase === 'playing' &&
+        !hud.paused &&
+        audioSettings.showLyrics &&
+        nowPlaying.active &&
+        nowPlaying.lyric && (
+          <div className="pointer-events-none fixed bottom-9 sm:bottom-11 left-1/2 z-10 -translate-x-1/2 max-w-[90vw] px-3 py-1 rounded-lg bg-slate-950/65 text-center">
+            <span className="font-display text-xs sm:text-sm font-bold text-amber-200 drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)] whitespace-nowrap">
+              ♪ {nowPlaying.lyric} ♪
+            </span>
+          </div>
+        )}
+
       {/* GAME OVER SCREEN (solo OR waiting for race winner) */}
       {isAuthenticated && hud.phase === 'gameover' && raceRoom?.status !== 'finished' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/80 p-5">
           <div className="w-full max-w-md rounded-2xl border border-rose-500/35 bg-slate-950/95 p-7 sm:p-8 text-center shadow-2xl">
+            {isNewGlobalLeader && (
+              <div className="mb-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-slate-950 shadow-lg">
+                <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                New Global Leader · #1
+              </div>
+            )}
+            {newTrophyNames.length > 0 && (
+              <div className="mb-3 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200">
+                <Award className="mr-1.5 inline h-3.5 w-3.5" aria-hidden="true" />
+                Trophy Unlocked: {newTrophyNames.join(' · ')}
+              </div>
+            )}
             <div className="text-xs font-bold tracking-widest text-rose-400">
               BUSTED ON CAMPUS
             </div>
@@ -1657,6 +2013,8 @@ function CampusRunnerApp() {
           onSfxChange={handleSfxVolumeChange}
           onSfxRelease={handleSfxVolumeRelease}
           onMusicChange={handleMusicVolumeChange}
+          onTrackChange={handleTrackChange}
+          onToggleLyrics={handleToggleLyrics}
           onToggleMute={toggleMute}
           onClose={handleCloseAudioModal}
           onRestart={hud.phase === 'playing' && hud.paused ? handlePlay : undefined}
@@ -1674,12 +2032,23 @@ function CampusRunnerApp() {
         />
       )}
 
-      {/* DAILY MISSIONS MODAL */}
+      {/* DAILY CHALLENGE & MISSIONS MODAL */}
       {isAuthenticated && missionsOpen && (
         <MissionsModal
           state={missionsState}
-          onClaim={handleClaimMission}
+          onClaimMission={handleClaimMission}
+          onClaimChallenge={handleClaimDailyChallenge}
+          onClaimAllClear={handleClaimAllClear}
           onClose={() => setMissionsOpen(false)}
+        />
+      )}
+
+      {/* ACHIEVEMENTS TROPHY ROOM MODAL */}
+      {isAuthenticated && trophiesOpen && (
+        <TrophyRoomModal
+          state={achievementsState}
+          onClaim={handleClaimAchievement}
+          onClose={() => setTrophiesOpen(false)}
         />
       )}
 

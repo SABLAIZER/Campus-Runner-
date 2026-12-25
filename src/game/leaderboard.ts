@@ -115,6 +115,39 @@ export function subscribeGlobalLeaderboard(
   );
 }
 
+export function subscribeGlobalLeader(
+  onData: (leader: LeaderboardEntry | null) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const q = query(
+    collection(db, LEADERBOARD_COLLECTION),
+    where('bestScore', '>=', 0),
+    orderBy('bestScore', 'desc'),
+    limit(1),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData(null);
+        return;
+      }
+      const docSnap = snap.docs[0];
+      const data = docSnap.data();
+      onData({
+        uid: typeof data.uid === 'string' ? data.uid : docSnap.id,
+        displayName: sanitizeDisplayName(data.displayName),
+        photoURL: sanitizePhotoURL(data.photoURL),
+        bestScore: clampScore(Number(data.bestScore) || 0),
+        selectedSkin: sanitizeSkin(data.selectedSkin),
+      });
+    },
+    (error) => {
+      onError?.(error);
+    },
+  );
+}
+
 export async function publishLeaderboardScore(
   user: User,
   bestScore: number,

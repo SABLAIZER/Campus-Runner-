@@ -68,6 +68,9 @@ export interface RunFinishedSummary {
   powerUpsUsed: number;
   elapsedSeconds: number;
   maxCombo: number;
+  trotrosDodged: number;
+  obstaclesDodged: number;
+  giftsOpened: number;
   campusReached: string | null;
   selectedSkin: SkinId;
 }
@@ -551,6 +554,9 @@ export class CampusRunnerEngine {
   private magnetAuraRing!: THREE.Mesh;
   private freezeAuraRing!: THREE.Mesh;
   private powerUpsUsed = 0;
+  private runTrotrosDodged = 0;
+  private runObstaclesDodged = 0;
+  private runGiftsOpened = 0;
   private coinCombo = 0;
   private coinComboTimer = 0;
   private maxCombo = 0;
@@ -1289,7 +1295,7 @@ export class CampusRunnerEngine {
     this.lecturer.root.position.set(0, 0, 3.0);
     this.paused = false;
     this.phase = 'playing';
-    soundEngine.startMusic();
+    soundEngine.startMusic('play');
     this.triggerBanner('RUN! DODGE THE LECTURER!');
     this.pushHud(true);
   }
@@ -1367,7 +1373,7 @@ export class CampusRunnerEngine {
     this.lecturer.root.position.set(0, 0, 3.1);
     this.paused = false;
     this.phase = 'playing';
-    soundEngine.startMusic();
+    soundEngine.startMusic('play');
     this.triggerBanner('RACE STARTED! OUTRUN EVERYONE!');
     this.pushHud(true);
   }
@@ -1513,7 +1519,8 @@ export class CampusRunnerEngine {
   public goHome(): void {
     this.paused = false;
     this.endRace();
-    soundEngine.stopMusic();
+    soundEngine.setMusicPaused(false);
+    soundEngine.startMusic('menu');
     this.resetRunState();
     this.phase = 'start';
     this.pushHud(true);
@@ -1591,6 +1598,9 @@ export class CampusRunnerEngine {
     this.magnetAuraRing.visible = false;
     this.freezeAuraRing.visible = false;
     this.powerUpsUsed = 0;
+    this.runTrotrosDodged = 0;
+    this.runObstaclesDodged = 0;
+    this.runGiftsOpened = 0;
     this.coinCombo = 0;
     this.coinComboTimer = 0;
     this.maxCombo = 0;
@@ -2890,6 +2900,12 @@ export class CampusRunnerEngine {
       }
 
       if (obs.z > 14) {
+        if (!obs.hit) {
+          this.runObstaclesDodged++;
+          if (obs.kind === 'trotro') {
+            this.runTrotrosDodged++;
+          }
+        }
         this.scene.remove(obs.mesh);
         disposeObject3D(obs.mesh);
         this.obstacles.splice(i, 1);
@@ -2991,7 +3007,7 @@ export class CampusRunnerEngine {
       if (this.lecturer.root.position.z > 5.0) {
         this.lecturer.root.position.set(this.playerX * 0.85, 0, 4.6);
       }
-      soundEngine.stopMusic();
+      soundEngine.setMusicMode('menu');
       soundEngine.playGameOver();
       if (this.score > this.bestScore) {
         this.bestScore = this.score;
@@ -3012,6 +3028,9 @@ export class CampusRunnerEngine {
         powerUpsUsed: this.powerUpsUsed,
         elapsedSeconds: Math.floor(this.elapsedSeconds),
         maxCombo: this.maxCombo,
+        trotrosDodged: this.runTrotrosDodged,
+        obstaclesDodged: this.runObstaclesDodged,
+        giftsOpened: this.runGiftsOpened,
         campusReached: this.currentCampus,
         selectedSkin: this.selectedSkin,
       });
@@ -3074,6 +3093,7 @@ export class CampusRunnerEngine {
       }
     } else if (col.kind === 'gift_box') {
       // Extraordinary mystery gift surprise — unwraps right away!
+      this.runGiftsOpened++;
       soundEngine.playGiftOpen();
       this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'gold', 18);
       this.spawnBurst(LANE_X[col.lane], col.y, col.z, 'green', 14);
