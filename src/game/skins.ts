@@ -144,16 +144,92 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
   },
 ];
 
+export type CharacterId = 'default' | 'ama' | 'kwame' | 'efua' | 'kofi';
+export type OutfitId = 'none' | 'lab_coat' | 'sports_kit' | 'engineering' | 'kente_grad';
+
+export function isCharacterId(id: string): id is CharacterId {
+  return id === 'default' || id === 'ama' || id === 'kwame' || id === 'efua' || id === 'kofi';
+}
+
+export function isOutfitId(id: string): id is Exclude<OutfitId, 'none'> {
+  return id === 'lab_coat' || id === 'sports_kit' || id === 'engineering' || id === 'kente_grad';
+}
+
 export function getSkinById(id: SkinId): CharacterSkin {
   return CHARACTER_SKINS.find((s) => s.id === id) ?? CHARACTER_SKINS[0];
 }
 
+export function getCharacterById(id: CharacterId): CharacterSkin {
+  return CHARACTER_SKINS.find((s) => s.id === id && s.category === 'character') ?? CHARACTER_SKINS[0];
+}
+
+export function getOutfitById(id: OutfitId): CharacterSkin | null {
+  if (id === 'none') return null;
+  return CHARACTER_SKINS.find((s) => s.id === id && s.category === 'outfit') ?? null;
+}
+
+export function getLoadoutScoreMultiplier(characterId: CharacterId, outfitId: OutfitId): number {
+  const charMul = getCharacterById(characterId).scoreMultiplier;
+  const outfitMul = getOutfitById(outfitId)?.scoreMultiplier ?? 1.0;
+  return Math.max(charMul, outfitMul);
+}
+
+export function getLoadoutGiftChance(characterId: CharacterId, outfitId: OutfitId): number {
+  const charLuck = getCharacterById(characterId).bonusGiftChance ?? 0;
+  const outfitLuck = getOutfitById(outfitId)?.bonusGiftChance ?? 0;
+  return Math.max(charLuck, outfitLuck);
+}
+
 const SKIN_STORAGE_KEY = 'campus_runner_skins_v1';
+const LOADOUT_STORAGE_KEY = 'campus_runner_loadout_v1';
+
+export interface LoadoutState {
+  characterId: CharacterId;
+  outfitId: OutfitId;
+}
 
 export interface SkinSaveState {
   bankedCoins: number;
   unlockedSkins: SkinId[];
   selectedSkin: SkinId;
+}
+
+export function loadLoadoutState(unlockedSkins: SkinId[], fallbackLegacy?: SkinId): LoadoutState {
+  const has = (id: SkinId) => unlockedSkins.includes(id);
+  try {
+    const raw = localStorage.getItem(LOADOUT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LoadoutState>;
+      const charId: CharacterId =
+        parsed.characterId && isCharacterId(parsed.characterId) && has(parsed.characterId)
+          ? parsed.characterId
+          : 'default';
+      const outfitId: OutfitId =
+        parsed.outfitId === 'none'
+          ? 'none'
+          : parsed.outfitId && isOutfitId(parsed.outfitId) && has(parsed.outfitId)
+            ? parsed.outfitId
+            : 'none';
+      return { characterId: charId, outfitId };
+    }
+  } catch {
+    // fall back to legacy single selection
+  }
+  if (fallbackLegacy && isOutfitId(fallbackLegacy) && has(fallbackLegacy)) {
+    return { characterId: 'default', outfitId: fallbackLegacy };
+  }
+  if (fallbackLegacy && isCharacterId(fallbackLegacy) && has(fallbackLegacy)) {
+    return { characterId: fallbackLegacy, outfitId: 'none' };
+  }
+  return { characterId: 'default', outfitId: 'none' };
+}
+
+export function saveLoadoutState(loadout: LoadoutState): void {
+  try {
+    localStorage.setItem(LOADOUT_STORAGE_KEY, JSON.stringify(loadout));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function loadSkinSaveState(): SkinSaveState {

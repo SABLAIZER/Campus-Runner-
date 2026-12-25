@@ -29,8 +29,15 @@ import {
 import { getPowerUpDuration } from './progression';
 import {
   CHARACTER_SKINS,
-  getSkinById,
+  CharacterId,
+  getLoadoutGiftChance,
+  getLoadoutScoreMultiplier,
+  isCharacterId,
+  isOutfitId,
+  loadLoadoutState,
   loadSkinSaveState,
+  OutfitId,
+  saveLoadoutState,
   saveSkinSaveState,
   SkinId,
 } from './skins';
@@ -90,6 +97,8 @@ export interface HudSnapshot {
   coins: number;
   bankedCoins: number;
   selectedSkin: SkinId;
+  characterId: CharacterId;
+  outfitId: OutfitId;
   unlockedSkins: SkinId[];
   hearts: number;
   speedLevel: number;
@@ -507,7 +516,10 @@ export class CampusRunnerEngine {
   private bankedCoins = 0;
   private unlockedSkins: SkinId[] = ['default'];
   private selectedSkin: SkinId = 'default';
+  private selectedCharacter: CharacterId = 'default';
+  private selectedOutfit: OutfitId = 'none';
   private skinPreviewOpen = false;
+  private previewYaw = 0;
   private hearts = 3;
   private bestScore = 0;
   private elapsedSeconds = 0;
@@ -631,7 +643,10 @@ export class CampusRunnerEngine {
     const skinSave = loadSkinSaveState();
     this.bankedCoins = skinSave.bankedCoins;
     this.unlockedSkins = skinSave.unlockedSkins;
-    this.selectedSkin = skinSave.selectedSkin;
+    const loadout = loadLoadoutState(this.unlockedSkins, skinSave.selectedSkin);
+    this.selectedCharacter = loadout.characterId;
+    this.selectedOutfit = loadout.outfitId;
+    this.selectedSkin = this.selectedCharacter;
 
     this.isMobile = detectMobileDevice();
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -857,7 +872,7 @@ export class CampusRunnerEngine {
     this.textures = createCampusTextures(this.renderer.capabilities.getMaxAnisotropy());
 
     // Characters
-    this.player = createPlayerRig(this.textures, this.selectedSkin);
+    this.player = createPlayerRig(this.textures, this.selectedCharacter, this.selectedOutfit);
     this.scene.add(this.player.root);
 
     this.lecturer = createLecturerRig(this.textures);
@@ -1214,27 +1229,58 @@ export class CampusRunnerEngine {
     this.unlockedSkins = progress.unlockedSkins.includes('default')
       ? [...progress.unlockedSkins]
       : ['default', ...progress.unlockedSkins];
-    this.selectedSkin = this.unlockedSkins.includes(progress.selectedSkin)
-      ? progress.selectedSkin
-      : 'default';
+    const loadout = loadLoadoutState(this.unlockedSkins, progress.selectedSkin);
+    this.selectedCharacter = loadout.characterId;
+    this.selectedOutfit = loadout.outfitId;
+    this.selectedSkin = this.selectedCharacter;
 
     try {
       localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
     } catch {
       // ignore storage errors
     }
+    saveLoadoutState({
+      characterId: this.selectedCharacter,
+      outfitId: this.selectedOutfit,
+    });
     saveSkinSaveState({
       bankedCoins: this.bankedCoins,
       unlockedSkins: this.unlockedSkins,
       selectedSkin: this.selectedSkin,
     });
 
-    this.swapPlayerSkin(this.selectedSkin);
+    this.swapPlayerLoadout(this.selectedCharacter, this.selectedOutfit);
     this.pushHud(true);
   }
 
   public setSkinPreviewOpen(open: boolean): void {
     this.skinPreviewOpen = open;
+    this.previewYaw = 0;
+    if (!open) {
+      this.player.root.rotation.y = 0;
+    }
+  }
+
+  public rotatePreview(deltaRad: number): void {
+    if (!this.skinPreviewOpen || !Number.isFinite(deltaRad)) return;
+    this.previewYaw += deltaRad;
+  }
+
+  public resetPreviewRotation(): void {
+    this.previewYaw = 0;
+  }
+
+  public selectDefaultOutfit(): void {
+    if (this.authLocked) return;
+    soundEngine.unlock();
+    this.selectedOutfit = 'none';
+    soundEngine.playEquip();
+    saveLoadoutState({
+      characterId: this.selectedCharacter,
+      outfitId: this.selectedOutfit,
+    });
+    this.swapPlayerLoadout(this.selectedCharacter, this.selectedOutfit);
+    this.pushHud(true);
   }
 
   public selectOrUnlockSkin(skinId: SkinId): boolean {
@@ -1245,17 +1291,26 @@ export class CampusRunnerEngine {
 
     const alreadyUnlocked = this.unlockedSkins.includes(skinId);
     if (alreadyUnlocked) {
-      this.selectedSkin = skinId;
       soundEngine.playEquip();
     } else {
       if (this.bankedCoins < skin.cost) return false;
       this.bankedCoins -= skin.cost;
       this.unlockedSkins = [...this.unlockedSkins, skinId];
-      this.selectedSkin = skinId;
       soundEngine.playUnlock();
       this.spawnBurst(this.playerX, this.playerY + 1.1, 0, 'gold', 16);
     }
 
+    if (isCharacterId(skinId)) {
+      this.selectedCharacter = skinId;
+    } else if (isOutfitId(skinId)) {
+      this.selectedOutfit = skinId;
+    }
+    this.selectedSkin = this.selectedCharacter;
+
+    saveLoadoutState({
+      characterId: this.selectedCharacter,
+      outfitId: this.selectedOutfit,
+    });
     saveSkinSaveState({
       bankedCoins: this.bankedCoins,
       unlockedSkins: this.unlockedSkins,
@@ -1267,18 +1322,18 @@ export class CampusRunnerEngine {
       selectedSkin: this.selectedSkin,
     });
 
-    this.swapPlayerSkin(this.selectedSkin);
+    this.swapPlayerLoadout(this.selectedCharacter, this.selectedOutfit);
     this.pushHud(true);
     return true;
   }
 
-  private swapPlayerSkin(skinId: SkinId): void {
+  private swapPlayerLoadout(characterId: CharacterId, outfitId: OutfitId): void {
     const pos = this.player.root.position.clone();
     const rot = this.player.root.rotation.clone();
     this.scene.remove(this.player.root);
     disposeObject3D(this.player.root);
 
-    this.player = createPlayerRig(this.textures, skinId);
+    this.player = createPlayerRig(this.textures, characterId, outfitId);
     this.player.root.position.copy(pos);
     this.player.root.rotation.copy(rot);
     this.scene.add(this.player.root);
@@ -2005,8 +2060,7 @@ export class CampusRunnerEngine {
     this.wavesSincePowerUp++;
     this.wavesSinceGift++;
 
-    const activeSkin = getSkinById(this.selectedSkin);
-    const giftLuck = activeSkin.bonusGiftChance ?? 0;
+    const giftLuck = getLoadoutGiftChance(this.selectedCharacter, this.selectedOutfit);
     const needHeart = this.hearts < 3;
     const waterChance = needHeart ? 0.22 : 0.07;
 
@@ -2421,13 +2475,19 @@ export class CampusRunnerEngine {
       }
 
       if (this.skinPreviewOpen) {
-        // Front-3/4 wardrobe preview camera so player sees outfit & accessories clearly
-        const orbitX = Math.sin(timeSec * 0.65) * 0.75 + 1.15;
-        _camTarget.set(orbitX, 1.85, -3.35);
-        this.camera.position.lerp(_camTarget, 1 - Math.exp(-5 * dt));
-        _lookTarget.set(0, 1.0, 0);
+        // Front-on turntable display camera framed cleanly above the Locker drawer
+        this.player.root.rotation.y = THREE.MathUtils.damp(
+          this.player.root.rotation.y,
+          this.previewYaw,
+          10,
+          dt,
+        );
+        _camTarget.set(0, 1.48, -3.7);
+        this.camera.position.lerp(_camTarget, 1 - Math.exp(-6 * dt));
+        _lookTarget.set(0, 0.72, 0);
         this.camera.lookAt(_lookTarget);
       } else {
+        this.player.root.rotation.y = THREE.MathUtils.damp(this.player.root.rotation.y, 0, 8, dt);
         // Gentle cinematic idle camera sway behind player & lecturer
         const swayX = Math.sin(timeSec * 0.55) * 1.4;
         _camTarget.set(swayX, 3.8, 7.8);
@@ -2578,7 +2638,7 @@ export class CampusRunnerEngine {
     const effectiveSpeed = isFreeze ? rawSpeed * TIME_FREEZE_FACTOR : rawSpeed;
 
     // Passive distance score (boosted by active skin multiplier & Speed Boost!)
-    const skinMult = getSkinById(this.selectedSkin).scoreMultiplier;
+    const skinMult = getLoadoutScoreMultiplier(this.selectedCharacter, this.selectedOutfit);
     this.distanceScoreAcc += dt * (rawSpeed * (isSpeedBoost ? 1.5 : 0.75) * skinMult);
     if (this.distanceScoreAcc >= 1) {
       const pts = Math.floor(this.distanceScoreAcc);
@@ -3049,7 +3109,7 @@ export class CampusRunnerEngine {
   }
 
   private handleCollectiblePickup(col: ActiveCollectible): void {
-    const skinMult = getSkinById(this.selectedSkin).scoreMultiplier;
+    const skinMult = getLoadoutScoreMultiplier(this.selectedCharacter, this.selectedOutfit);
     if (col.kind === 'coin') {
       this.coins += 1;
       this.bankedCoins += 1;
@@ -3526,6 +3586,8 @@ export class CampusRunnerEngine {
       coins: this.coins,
       bankedCoins: this.bankedCoins,
       selectedSkin: this.selectedSkin,
+      characterId: this.selectedCharacter,
+      outfitId: this.selectedOutfit,
       unlockedSkins: this.unlockedSkins,
       hearts: this.hearts,
       speedLevel: this.speedLevel,

@@ -18,6 +18,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  RotateCw,
   Settings,
   Share2,
   Shirt,
@@ -87,7 +88,13 @@ import {
   savePowerUpUpgrades,
   UpgradeKind,
 } from './game/progression';
-import { CHARACTER_SKINS, SkinCategory, SkinId } from './game/skins';
+import {
+  CHARACTER_SKINS,
+  getCharacterById,
+  getOutfitById,
+  SkinCategory,
+  SkinId,
+} from './game/skins';
 
 type LockerTab = SkinCategory | 'upgrades';
 
@@ -98,6 +105,8 @@ const INITIAL_HUD: HudSnapshot = {
   coins: 0,
   bankedCoins: 0,
   selectedSkin: 'default',
+  characterId: 'default',
+  outfitId: 'none',
   unlockedSkins: ['default'],
   hearts: 3,
   speedLevel: 1,
@@ -131,6 +140,10 @@ function CampusRunnerApp() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<CampusRunnerEngine | null>(null);
   const userRef = useRef<User | null>(null);
+  const previewDragRef = useRef<{ active: boolean; lastX: number }>({
+    active: false,
+    lastX: 0,
+  });
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => soundEngine.getSettings());
@@ -1205,160 +1218,220 @@ function CampusRunnerApp() {
               : 'bg-gradient-to-b from-slate-950/70 via-slate-950/25 to-slate-950/85'
           }`}
         >
-          {/* Top Utility Bar (clean 2-row wrap on narrow phones so coins never hide/overlap) */}
-          <div className="pointer-events-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 sm:flex-nowrap sm:gap-3">
-            {/* Left: Banked Coins + Player Identity */}
-            <div className="flex items-center gap-2 shrink-0 min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-2 sm:px-3.5 shadow-lg shrink-0">
-                <Coins className="h-5 w-5 text-amber-400 shrink-0" aria-hidden="true" />
-                <span className="font-score text-base sm:text-lg font-bold text-amber-300 tabular-nums whitespace-nowrap">
-                  {hud.bankedCoins.toLocaleString()}
-                </span>
-                <span className="hidden sm:inline text-xs font-medium text-slate-400 whitespace-nowrap">
-                  Coins
-                </span>
+          {/* Top Utility Bar (guaranteed non-overlapping 2-row layout on phones, single row on sm+) */}
+          <div className="pointer-events-auto flex w-full max-w-4xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+            {/* Row 1 on mobile / Left + trailing utilities on desktop */}
+            <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start min-w-0">
+              <div className="flex items-center gap-2 shrink-0 min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-2 sm:px-3.5 shadow-lg shrink-0">
+                  <Coins className="h-4.5 w-4.5 sm:h-5 sm:w-5 text-amber-400 shrink-0" aria-hidden="true" />
+                  <span className="font-score text-base sm:text-lg font-bold text-amber-300 tabular-nums whitespace-nowrap">
+                    {hud.bankedCoins.toLocaleString()}
+                  </span>
+                  <span className="hidden sm:inline text-xs font-medium text-slate-400 whitespace-nowrap">
+                    Coins
+                  </span>
+                </div>
+
+                <div className="hidden md:flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-1.5 shadow-lg min-w-0">
+                  {user?.photoURL && !avatarFailed ? (
+                    <img
+                      src={user.photoURL}
+                      alt={displayName}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="h-7 w-7 rounded-lg object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-[11px] font-bold text-white shrink-0">
+                      {initials || 'SR'}
+                    </div>
+                  )}
+                  <span className="max-w-[140px] truncate text-xs font-semibold text-slate-100">
+                    {displayName}
+                  </span>
+                </div>
               </div>
 
-              <div className="hidden md:flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-1.5 shadow-lg min-w-0">
-                {user?.photoURL && !avatarFailed ? (
-                  <img
-                    src={user.photoURL}
-                    alt={displayName}
-                    referrerPolicy="no-referrer"
-                    onError={() => setAvatarFailed(true)}
-                    className="h-7 w-7 rounded-lg object-cover shrink-0"
-                  />
+              {/* Mobile-only compact account & audio buttons on Row 1 right */}
+              <div className="flex items-center gap-1.5 sm:hidden shrink-0">
+                {isGuest ? (
+                  <button
+                    type="button"
+                    onClick={handleRequestSignIn}
+                    aria-label="Sign in with Google"
+                    title="Sign in with Google"
+                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <LogIn className="h-4 w-4" aria-hidden="true" />
+                    <span>Sign in</span>
+                  </button>
                 ) : (
-                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-[11px] font-bold text-white shrink-0">
-                    {initials || 'SR'}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    aria-label="Sign out"
+                    title="Sign out"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-slate-200 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer shrink-0"
+                  >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                  </button>
                 )}
-                <span className="max-w-[140px] truncate text-xs font-semibold text-slate-100">
-                  {displayName}
-                </span>
+
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label="Open audio settings"
+                  title="Audio settings"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                >
+                  <Settings className="h-4 w-4 text-slate-200" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                >
+                  {audioSettings.muted ? (
+                    <VolumeX className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 text-emerald-400" />
+                  )}
+                </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap sm:gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playUiOpen();
-                  setLeaderboardOpen(true);
-                }}
-                aria-label="Global leaderboard"
-                title="Global leaderboard"
-                className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
-              >
-                <Trophy className="h-4.5 w-4.5 sm:h-5 sm:w-5" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playUiOpen();
-                  setAchievementsState(loadAchievements());
-                  setTrophiesOpen(true);
-                }}
-                aria-label="Achievements trophy room"
-                title="Trophy Room"
-                className="relative flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
-              >
-                <Award className="h-4.5 w-4.5 sm:h-5 sm:w-5" aria-hidden="true" />
-                {claimableTrophiesCount > 0 && (
-                  <span
-                    aria-label={`${claimableTrophiesCount} trophy reward ready`}
-                    className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950"
-                  >
-                    {claimableTrophiesCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playUiOpen();
-                  setMissionsState(loadDailyMissions());
-                  setMissionsOpen(true);
-                }}
-                aria-label="Daily challenge and missions"
-                title="Daily Challenge & Missions"
-                className="relative flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-emerald-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
-              >
-                <ListChecks className="h-4.5 w-4.5 sm:h-5 sm:w-5" aria-hidden="true" />
-                {unclaimedMissionsCount > 0 && (
-                  <span
-                    aria-label={`${unclaimedMissionsCount} mission reward ready`}
-                    className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950"
-                  >
-                    {unclaimedMissionsCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  openSkins(!skinsOpen);
-                }}
-                className={`inline-flex h-10 sm:h-11 items-center gap-2 rounded-xl border px-3 sm:px-4 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  skinsOpen
-                    ? 'border-emerald-400/60 bg-emerald-500 text-slate-950'
-                    : 'border-white/15 bg-slate-950/85 text-white hover:bg-slate-900'
-                }`}
-              >
-                <Users className="h-4 w-4" aria-hidden="true" />
-                <span className="hidden sm:inline">{skinsOpen ? 'Close' : 'Locker'}</span>
-              </button>
-
-              {isGuest ? (
+            {/* Row 2 on mobile / Right group on desktop */}
+            <div className="flex w-full items-center justify-between gap-1.5 sm:w-auto sm:justify-end sm:gap-2 shrink-0">
+              <div className="grid w-full grid-cols-4 gap-1.5 sm:flex sm:w-auto sm:items-center sm:gap-2">
                 <button
                   type="button"
-                  onClick={handleRequestSignIn}
-                  aria-label="Sign in with Google"
-                  title="Sign in with Google"
-                  className="inline-flex h-10 sm:h-11 items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 sm:px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  onClick={() => {
+                    soundEngine.playUiOpen();
+                    setLeaderboardOpen(true);
+                  }}
+                  aria-label="Global leaderboard"
+                  title="Global leaderboard"
+                  className="flex h-9 sm:h-11 sm:w-11 items-center justify-center gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
                 >
-                  <LogIn className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">Sign in</span>
+                  <Trophy className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                  <span className="text-[11px] font-bold text-slate-200 sm:hidden">Ranks</span>
                 </button>
-              ) : (
+
                 <button
                   type="button"
-                  onClick={handleSignOut}
-                  aria-label="Sign out"
-                  title="Sign out"
-                  className="inline-flex h-10 sm:h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 px-2.5 sm:px-3 text-xs font-semibold text-slate-200 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  onClick={() => {
+                    soundEngine.playUiOpen();
+                    setAchievementsState(loadAchievements());
+                    setTrophiesOpen(true);
+                  }}
+                  aria-label="Achievements trophy room"
+                  title="Trophy Room"
+                  className="relative flex h-9 sm:h-11 sm:w-11 items-center justify-center gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
                 >
-                  <LogOut className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">Sign out</span>
+                  <Award className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                  <span className="text-[11px] font-bold text-slate-200 sm:hidden">Trophy</span>
+                  {claimableTrophiesCount > 0 && (
+                    <span
+                      aria-label={`${claimableTrophiesCount} trophy reward ready`}
+                      className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950"
+                    >
+                      {claimableTrophiesCount}
+                    </span>
+                  )}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                aria-label="Open audio settings"
-                title="Audio settings"
-                className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
-              >
-                <Settings className="h-4.5 w-4.5 sm:h-5 sm:w-5 text-slate-200" aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiOpen();
+                    setMissionsState(loadDailyMissions());
+                    setMissionsOpen(true);
+                  }}
+                  aria-label="Daily challenge and missions"
+                  title="Daily Challenge & Missions"
+                  className="relative flex h-9 sm:h-11 sm:w-11 items-center justify-center gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-emerald-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                >
+                  <ListChecks className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                  <span className="text-[11px] font-bold text-slate-200 sm:hidden">Tasks</span>
+                  {unclaimedMissionsCount > 0 && (
+                    <span
+                      aria-label={`${unclaimedMissionsCount} mission reward ready`}
+                      className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-[10px] font-extrabold text-slate-950"
+                    >
+                      {unclaimedMissionsCount}
+                    </span>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
-                className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
-              >
-                {audioSettings.muted ? (
-                  <VolumeX className="h-4.5 w-4.5 sm:h-5 sm:w-5 text-slate-400" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    openSkins(!skinsOpen);
+                  }}
+                  className={`inline-flex h-9 sm:h-11 items-center justify-center gap-1 sm:gap-2 rounded-xl border px-2 sm:px-4 text-[11px] sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    skinsOpen
+                      ? 'border-emerald-400/60 bg-emerald-500 text-slate-950'
+                      : 'border-white/15 bg-slate-950/85 text-white hover:bg-slate-900'
+                  }`}
+                >
+                  <Users className="h-4 w-4" aria-hidden="true" />
+                  <span>{skinsOpen ? 'Close' : 'Locker'}</span>
+                </button>
+              </div>
+
+              {/* Desktop-only trailing account & audio buttons */}
+              <div className="hidden sm:flex items-center gap-2 shrink-0">
+                {isGuest ? (
+                  <button
+                    type="button"
+                    onClick={handleRequestSignIn}
+                    aria-label="Sign in with Google"
+                    title="Sign in with Google"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <LogIn className="h-4 w-4" aria-hidden="true" />
+                    <span>Sign in</span>
+                  </button>
                 ) : (
-                  <Volume2 className="h-4.5 w-4.5 sm:h-5 sm:w-5 text-emerald-400" />
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    aria-label="Sign out"
+                    title="Sign out"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    <span>Sign out</span>
+                  </button>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label="Open audio settings"
+                  title="Audio settings"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                >
+                  <Settings className="h-5 w-5 text-slate-200" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-slate-950/85 text-white hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                >
+                  {audioSettings.muted ? (
+                    <VolumeX className="h-5 w-5 text-slate-400" />
+                  ) : (
+                    <Volume2 className="h-5 w-5 text-emerald-400" />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1446,7 +1519,82 @@ function CampusRunnerApp() {
               </div>
             </div>
           ) : (
-            <div className="my-auto" />
+            <div
+              className="pointer-events-auto relative flex flex-1 w-full max-w-4xl flex-col items-center justify-end pb-2 touch-none cursor-grab active:cursor-grabbing"
+              aria-label="Interactive 3D character preview. Drag left or right to rotate 360 degrees."
+              onPointerDown={(e) => {
+                previewDragRef.current.active = true;
+                previewDragRef.current.lastX = e.clientX;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore unsupported capture
+                }
+              }}
+              onPointerMove={(e) => {
+                if (!previewDragRef.current.active) return;
+                const dx = e.clientX - previewDragRef.current.lastX;
+                previewDragRef.current.lastX = e.clientX;
+                engineRef.current?.rotatePreview(dx * 0.013);
+              }}
+              onPointerUp={(e) => {
+                previewDragRef.current.active = false;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+              }}
+              onPointerCancel={() => {
+                previewDragRef.current.active = false;
+              }}
+            >
+              {/* Turntable Controls & Active Loadout Badge */}
+              <div
+                className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-1.5 shadow-lg cursor-default"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.rotatePreview(-Math.PI / 4)}
+                  aria-label="Rotate character left"
+                  title="Rotate left"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <div className="px-2 text-center leading-tight">
+                  <div className="font-display text-xs sm:text-sm font-extrabold text-white whitespace-nowrap">
+                    {getCharacterById(hud.characterId).name}
+                    <span className="mx-1.5 text-slate-500">·</span>
+                    <span className="text-emerald-300">
+                      {getOutfitById(hud.outfitId)?.name ?? 'Original Fit'}
+                    </span>
+                  </div>
+                  <div className="text-[10px] font-medium text-slate-400">
+                    Drag to rotate 360°
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.rotatePreview(Math.PI / 4)}
+                  aria-label="Rotate character right"
+                  title="Rotate right"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
+                >
+                  <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.resetPreviewRotation()}
+                  aria-label="Reset character rotation"
+                  title="Face front"
+                  className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5 text-[10px] font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
+                >
+                  Front
+                </button>
+              </div>
+            </div>
           )}
 
           {/* Bottom Area: Now Playing Music Bar + Guide OR Interactive Skins Locker */}
@@ -1548,14 +1696,14 @@ function CampusRunnerApp() {
                       {lockerTab === 'character'
                         ? 'Campus Runners'
                         : lockerTab === 'outfit'
-                          ? 'Aizer Outfits'
+                          ? `${getCharacterById(hud.characterId).name}'s Outfits`
                           : 'Power-Up Upgrades'}
                     </h2>
                     <p className="text-xs text-slate-400">
                       {lockerTab === 'character'
-                        ? 'Unlock and run as your favorite character'
+                        ? 'Pick your runner — outfits stay equipped on any character'
                         : lockerTab === 'outfit'
-                          ? 'Unlock outfits for Aizer using your collected coins'
+                          ? `Dress ${getCharacterById(hud.characterId).name} in any unlocked outfit without changing character`
                           : 'Spend coins to extend Energy Drink, Coin Magnet, and Time Freeze'}
                     </p>
                   </div>
@@ -1730,15 +1878,81 @@ function CampusRunnerApp() {
                 </div>
               ) : (
                 <div
-                  className={`mt-3.5 grid gap-2.5 max-h-[38vh] overflow-y-auto pr-0.5 ${
+                  className={`mt-3.5 grid gap-2.5 max-h-[34vh] overflow-y-auto pr-0.5 ${
                     lockerTab === 'character'
                       ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
-                      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
                   }`}
                 >
+                  {lockerTab === 'outfit' && (() => {
+                    const activeChar = getCharacterById(hud.characterId);
+                    const isOriginalEquipped = hud.outfitId === 'none';
+                    return (
+                      <div
+                        className={`flex flex-col justify-between rounded-xl border p-3 transition-colors ${
+                          isOriginalEquipped
+                            ? 'border-emerald-400 bg-emerald-950/40'
+                            : 'border-white/10 bg-slate-900/90'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex h-7 w-7 shrink-0 overflow-hidden rounded-lg border border-white/20">
+                              <span
+                                className="flex-1"
+                                style={{ backgroundColor: activeChar.swatchPrimary }}
+                              />
+                              <span
+                                className="flex-1"
+                                style={{ backgroundColor: activeChar.swatchSecondary }}
+                              />
+                            </div>
+                            {isOriginalEquipped ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                Equipped
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-slate-400">
+                                Default
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-2 flex items-center justify-between gap-1.5">
+                            <span className="font-display text-sm font-bold text-white leading-tight truncate">
+                              Original Fit
+                            </span>
+                            <span className="text-[10px] font-bold uppercase tracking-wide shrink-0 text-slate-400">
+                              Base
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
+                            {activeChar.name}&apos;s signature campus outfit
+                          </div>
+                          <div className="mt-1 text-[11px] font-semibold text-slate-500">
+                            Character look
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.selectDefaultOutfit()}
+                          className={`mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                            isOriginalEquipped
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
+                              : 'bg-slate-800 text-white hover:bg-slate-700 cursor-pointer'
+                          }`}
+                        >
+                          {isOriginalEquipped ? 'Wearing' : 'Wear Original'}
+                        </button>
+                      </div>
+                    );
+                  })()}
                   {CHARACTER_SKINS.filter((s) => s.category === lockerTab).map((skin) => {
                     const isUnlocked = hud.unlockedSkins.includes(skin.id);
-                    const isEquipped = hud.selectedSkin === skin.id;
+                    const isEquipped =
+                      lockerTab === 'character'
+                        ? hud.characterId === skin.id
+                        : hud.outfitId === skin.id;
                     const canAfford = hud.bankedCoins >= skin.cost;
                     const rarityClass =
                       skin.rarity === 'Legendary'

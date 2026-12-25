@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Crown, LogIn, RefreshCw, Trophy, X } from 'lucide-react';
-import { LeaderboardEntry, subscribeGlobalLeaderboard } from '../game/leaderboard';
+import {
+  fetchGlobalLeaderboard,
+  LeaderboardEntry,
+  subscribeGlobalLeaderboard,
+} from '../game/leaderboard';
 import { CHARACTER_SKINS } from '../game/skins';
 
 interface LeaderboardModalProps {
@@ -11,6 +15,51 @@ interface LeaderboardModalProps {
 }
 
 const SKIN_NAME_BY_ID = new Map(CHARACTER_SKINS.map((s) => [s.id, s.name]));
+
+function extractErrorDetails(err: unknown): { code: string; message: string } {
+  if (err && typeof err === 'object') {
+    const rec = err as { code?: unknown; message?: unknown };
+    const code = typeof rec.code === 'string' ? rec.code : '';
+    const msg = typeof rec.message === 'string' ? rec.message : String(err);
+    // Parse JSON wrapped by handleFirestoreError if present
+    if (msg.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (typeof parsed.error === 'string') {
+          return { code, message: parsed.error };
+        }
+      } catch {
+        // leave as-is
+      }
+    }
+    return { code, message: msg };
+  }
+  return { code: '', message: String(err) };
+}
+
+function formatLeaderboardError(err: unknown): string {
+  const { code, message } = extractErrorDetails(err);
+  const combined = `${code} ${message}`;
+  if (/resource-exhausted|Quota exceeded/i.test(combined)) {
+    return 'Leaderboard daily quota reached. Please check back tomorrow.';
+  }
+  if (/offline|unavailable|network|failed to fetch|ERR_/i.test(combined)) {
+    return 'Could not reach the rankings server. Check your connection and try again.';
+  }
+  if (/permission|insufficient/i.test(combined)) {
+    return 'Rankings access was denied by database rules. Please try again shortly.';
+  }
+  if (/referer|api[-_ ]?key|forbidden|unauthorized|blocked/i.test(combined)) {
+    return 'Rankings are temporarily unavailable on this domain. Please open from the main app link.';
+  }
+  if (/failed-precondition|index/i.test(combined)) {
+    return 'Leaderboard index is updating. Please try again in a moment.';
+  }
+  if (code) {
+    return `Could not load rankings right now (${code}). Please try again.`;
+  }
+  return 'Could not load rankings right now. Please try again.';
+}
 
 function getInitials(name: string): string {
   return (
@@ -31,39 +80,50 @@ export function LeaderboardModal({
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isSnapshotFallback, setIsSnapshotFallback] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
     setError(null);
+    setIsSnapshotFallback(false);
+
+    const applyRows = (rows: LeaderboardEntry[]) => {
+      if (!active) return;
+      // Ensure highest score is always strictly first
+      const sorted = [...rows].sort((a, b) => b.bestScore - a.bestScore);
+      setEntries(sorted);
+      setLoading(false);
+      setError(null);
+    };
 
     const unsubscribe = subscribeGlobalLeaderboard(
       25,
       (rows) => {
-        // Ensure highest score is always strictly first (tie-break: stable)
-        const sorted = [...rows].sort((a, b) => b.bestScore - a.bestScore);
-        setEntries(sorted);
-        setLoading(false);
-        setError(null);
+        if (!active) return;
+        setIsSnapshotFallback(false);
+        applyRows(rows);
       },
-      (err) => {
-        console.error('Leaderboard live error:', err);
-        const raw = err instanceof Error ? err.message : String(err);
-        if (/Quota exceeded/i.test(raw)) {
-          setError('Leaderboard daily quota reached. Please check back tomorrow.');
-        } else if (/offline|unavailable|network/i.test(raw)) {
-          setError('You appear offline. Check your connection and try again.');
-        } else if (/permission|insufficient/i.test(raw)) {
-          setError('Rankings are temporarily blocked by database rules. Please try again shortly.');
-        } else {
-          setError('Could not load rankings right now. Please try again.');
+      async (streamErr) => {
+        console.warn('Leaderboard live stream error, retrying with one-time fetch:', streamErr);
+        try {
+          const rows = await fetchGlobalLeaderboard(25);
+          if (!active) return;
+          setIsSnapshotFallback(true);
+          applyRows(rows);
+        } catch (fetchErr) {
+          console.error('Leaderboard fallback fetch error:', fetchErr);
+          if (!active) return;
+          setError(formatLeaderboardError(fetchErr || streamErr));
+          setLoading(false);
         }
-        setLoading(false);
       },
     );
 
     return () => {
+      active = false;
       unsubscribe();
     };
   }, [refreshNonce]);
@@ -94,8 +154,15 @@ export function LeaderboardModal({
                 Global Leaderboard
               </h2>
               <p className="flex items-center gap-1.5 text-xs text-slate-400">
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
-                Highest score leads the world · Live Top 25
+                <span
+                  className={`inline-block h-1.5 w-1.5 rounded-full ${
+                    isSnapshotFallback ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'
+                  }`}
+                  aria-hidden="true"
+                />
+                {isSnapshotFallback
+                  ? 'Highest score leads the world · Snapshot'
+                  : 'Highest score leads the world · Live Top 25'}
               </p>
             </div>
           </div>

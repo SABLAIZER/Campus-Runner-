@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SkinId } from './skins';
+import { CharacterId, isOutfitId, OutfitId, SkinId } from './skins';
 import { TextureBundle } from './textures';
 
 export interface CharacterRig {
@@ -61,13 +61,34 @@ export function createContactShadow(
   return mesh;
 }
 
-export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'default'): CharacterRig {
+export function createPlayerRig(
+  textures: TextureBundle,
+  characterOrSkinId: SkinId = 'default',
+  explicitOutfitId?: OutfitId,
+): CharacterRig {
+  // Support both (textures, characterId, outfitId) and legacy (textures, skinId)
+  let resolvedChar: CharacterId = 'default';
+  let resolvedOutfit: OutfitId = 'none';
+  if (explicitOutfitId !== undefined) {
+    resolvedChar = isOutfitId(characterOrSkinId) ? 'default' : (characterOrSkinId as CharacterId);
+    resolvedOutfit = explicitOutfitId;
+  } else if (isOutfitId(characterOrSkinId)) {
+    resolvedChar = 'default';
+    resolvedOutfit = characterOrSkinId;
+  } else {
+    resolvedChar = characterOrSkinId as CharacterId;
+    resolvedOutfit = 'none';
+  }
+
+  // Clothing/palette follows the worn outfit, or the character's signature look when outfit === 'none'
+  const outfitVisualId: SkinId = resolvedOutfit === 'none' ? resolvedChar : resolvedOutfit;
+
   const root = new THREE.Group();
   const body = new THREE.Group();
   body.position.y = 0.86; // smooth Pixar hip pivot height
   root.add(body);
 
-  // Per-skin color & material palette
+  // Per-outfit color & material palette
   const skinColors = {
     default: {
       torso: 0x8fb86d,
@@ -159,12 +180,15 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       pack: 0x18181b,
       packTrim: 0xeab308,
     },
-  }[skinId];
+  }[outfitVisualId];
 
-  const isAma = skinId === 'ama';
-  const isKwame = skinId === 'kwame';
-  const isEfua = skinId === 'efua';
-  const isKofi = skinId === 'kofi';
+  // Identity ALWAYS belongs to the selected character
+  const isAma = resolvedChar === 'ama';
+  const isKwame = resolvedChar === 'kwame';
+  const isEfua = resolvedChar === 'efua';
+  const isKofi = resolvedChar === 'kofi';
+  const outfitReplacesHat = resolvedOutfit === 'engineering' || resolvedOutfit === 'kente_grad';
+
   const skinToneHex =
     isAma ? 0x6b3a1f :
     isKwame ? 0x4b2816 :
@@ -176,10 +200,10 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     isKofi ? 0x15110e :
     0x17120f;
   const undershirtHex =
-    skinId === 'lab_coat' ? 0x0284c7 :
-    isAma ? 0xfef3c7 :
-    isKwame ? 0x111827 :
-    isKofi ? 0xfacc15 :
+    outfitVisualId === 'lab_coat' ? 0x0284c7 :
+    outfitVisualId === 'ama' ? 0xfef3c7 :
+    outfitVisualId === 'kwame' ? 0x111827 :
+    outfitVisualId === 'kofi' ? 0xfacc15 :
     0xa1a1aa;
 
   const torsoMat = new THREE.MeshStandardMaterial({
@@ -192,7 +216,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
   const trimMat = new THREE.MeshStandardMaterial({
     color: skinColors.trim,
     roughness: 0.68,
-    metalness: skinId === 'engineering' ? 0.35 : 0.04,
+    metalness: outfitVisualId === 'engineering' ? 0.35 : 0.04,
     bumpMap: textures.fabricBump,
     bumpScale: 0.007,
   });
@@ -271,8 +295,8 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
   pelvis.castShadow = true;
   body.add(pelvis);
 
-  // Skin-specific Torso Details (all smooth capsules/cylinders/tori)
-  if (skinId === 'default') {
+  // Outfit-specific Torso Details (all smooth capsules/cylinders/tori)
+  if (outfitVisualId === 'default') {
     // Ribbed rounded hoodie hem
     const waistRib = new THREE.Mesh(new THREE.TorusGeometry(0.228, 0.052, 12, 24), trimMat);
     waistRib.rotation.x = Math.PI / 2;
@@ -328,7 +352,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       aglet.position.set(sx, 0.39, -0.205);
       body.add(aglet);
     }
-  } else if (skinId === 'lab_coat') {
+  } else if (outfitVisualId === 'lab_coat') {
     const shirtFront = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.28, 10, 18), undershirtMat);
     shirtFront.scale.set(1.15, 1.0, 0.35);
     shirtFront.position.set(0, 0.41, -0.17);
@@ -351,7 +375,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     labPocket.scale.set(1.1, 1.0, 0.45);
     labPocket.position.set(0.15, 0.38, -0.19);
     body.add(labPocket);
-  } else if (skinId === 'sports_kit') {
+  } else if (outfitVisualId === 'sports_kit') {
     const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.268, 0.268, 0.11, 22), trimMat);
     stripe.scale.set(1.06, 1.0, 0.78);
     stripe.position.set(0, 0.38, 0);
@@ -361,7 +385,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     vCollar.rotation.x = Math.PI / 2;
     vCollar.position.set(0, 0.63, 0);
     body.add(vCollar);
-  } else if (skinId === 'engineering') {
+  } else if (outfitVisualId === 'engineering') {
     for (const sy of [0.22, 0.42]) {
       const band = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.026, 10, 24), trimMat);
       band.rotation.x = Math.PI / 2;
@@ -375,7 +399,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       vBand.rotation.x = 0.08;
       body.add(vBand);
     }
-  } else if (skinId === 'kente_grad') {
+  } else if (outfitVisualId === 'kente_grad') {
     const gownSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.38, 0.48, 22), torsoMat);
     gownSkirt.scale.set(1.06, 1.0, 0.82);
     gownSkirt.position.set(0, -0.04, 0);
@@ -404,7 +428,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       stripeG.position.set(sx, 0.46, -0.175);
       body.add(stripeG);
     }
-  } else if (skinId === 'ama') {
+  } else if (outfitVisualId === 'ama') {
     // Cropped amber varsity jacket over cream tee + pleated teal skirt
     const cropTee = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.22, 0.14, 20), undershirtMat);
     cropTee.scale.set(1.06, 1.0, 0.78);
@@ -441,7 +465,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       snap.position.set(0, by, -0.195);
       body.add(snap);
     }
-  } else if (skinId === 'kwame') {
+  } else if (outfitVisualId === 'kwame') {
     // Letterman varsity jacket with gold chest stripe, snaps & headphones on neck
     const varsityRib = new THREE.Mesh(new THREE.TorusGeometry(0.242, 0.044, 12, 24), sleeveMat);
     varsityRib.rotation.x = Math.PI / 2;
@@ -478,7 +502,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       cupRing.position.set(hx + (hx < 0 ? -0.02 : 0.02), 0.615, -0.09);
       body.add(cupRing);
     }
-  } else if (skinId === 'efua') {
+  } else if (outfitVisualId === 'efua') {
     // Cozy oversized purple hoodie dress with coral trim & front pouch
     const dressSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.33, 0.3, 22), torsoMat);
     dressSkirt.scale.set(1.06, 1.0, 0.82);
@@ -510,7 +534,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       draw.position.set(sx, 0.49, -0.195);
       body.add(draw);
     }
-  } else if (skinId === 'kofi') {
+  } else if (outfitVisualId === 'kofi') {
     // Royal cobalt & Kente-accented bomber jacket with gold zipper & chain
     const kenteRed = new THREE.MeshStandardMaterial({ color: 0xce1126, roughness: 0.48 });
     const kenteGold = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.36, metalness: 0.35 });
@@ -551,8 +575,8 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     body.add(chain);
   }
 
-  // 2. Smooth Rounded Green Backpack (on +Z back side)
-  if (skinId !== 'kente_grad') {
+  // 2. Smooth Rounded Backpack (on +Z back side, hidden under graduation gown)
+  if (outfitVisualId !== 'kente_grad') {
     const packMain = new THREE.Mesh(new THREE.CapsuleGeometry(0.175, 0.22, 12, 20), backpackMat);
     packMain.scale.set(1.15, 1.0, 0.68);
     packMain.position.set(0, 0.36, 0.235);
@@ -856,33 +880,44 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
       }
     });
 
-    // Soft rounded canvas bucket hat with Ghana tricolour stripe
-    const hatMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.82 });
-    const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.265, 0.18, 24), hatMat);
-    hatCrown.position.set(0, 0.455, 0);
-    hatCrown.castShadow = true;
-    head.add(hatCrown);
+    // Soft rounded canvas bucket hat (hidden only when wearing Engineering hard hat or Graduation cap)
+    if (!outfitReplacesHat) {
+      const hatMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.82 });
+      const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.265, 0.18, 24), hatMat);
+      hatCrown.position.set(0, 0.455, 0);
+      hatCrown.castShadow = true;
+      head.add(hatCrown);
 
-    const hatTop = new THREE.Mesh(new THREE.SphereGeometry(0.216, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.35), hatMat);
-    hatTop.position.set(0, 0.47, 0);
-    hatTop.scale.set(1, 0.38, 1);
-    head.add(hatTop);
+      const hatTop = new THREE.Mesh(new THREE.SphereGeometry(0.216, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.35), hatMat);
+      hatTop.position.set(0, 0.47, 0);
+      hatTop.scale.set(1, 0.38, 1);
+      head.add(hatTop);
 
-    const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.268, 0.36, 0.075, 28), hatMat);
-    hatBrim.position.set(0, 0.365, -0.01);
-    hatBrim.castShadow = true;
-    head.add(hatBrim);
+      const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.268, 0.36, 0.075, 28), hatMat);
+      hatBrim.position.set(0, 0.365, -0.01);
+      hatBrim.castShadow = true;
+      head.add(hatBrim);
 
-    // Ghana tricolour band around the bucket hat
-    const bandR = new THREE.Mesh(new THREE.CylinderGeometry(0.262, 0.268, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0xce1126, roughness: 0.5 }));
-    bandR.position.set(0, 0.415, 0);
-    head.add(bandR);
-    const bandY = new THREE.Mesh(new THREE.CylinderGeometry(0.265, 0.271, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }));
-    bandY.position.set(0, 0.394, 0);
-    head.add(bandY);
-    const bandG = new THREE.Mesh(new THREE.CylinderGeometry(0.268, 0.274, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0x006b3f, roughness: 0.5 }));
-    bandG.position.set(0, 0.373, 0);
-    head.add(bandG);
+      // Ghana tricolour band around the bucket hat
+      const bandR = new THREE.Mesh(new THREE.CylinderGeometry(0.262, 0.268, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0xce1126, roughness: 0.5 }));
+      bandR.position.set(0, 0.415, 0);
+      head.add(bandR);
+      const bandY = new THREE.Mesh(new THREE.CylinderGeometry(0.265, 0.271, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }));
+      bandY.position.set(0, 0.394, 0);
+      head.add(bandY);
+      const bandG = new THREE.Mesh(new THREE.CylinderGeometry(0.268, 0.274, 0.024, 24), new THREE.MeshStandardMaterial({ color: 0x006b3f, roughness: 0.5 }));
+      bandG.position.set(0, 0.373, 0);
+      head.add(bandG);
+    } else {
+      // Dark hair cap under helmet / graduation cap so crown looks full
+      const locCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.246, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.48),
+        hairMat,
+      );
+      locCap.position.set(0, 0.28, 0.02);
+      locCap.rotation.x = 0.22;
+      head.add(locCap);
+    }
   } else {
     // Tapered fade base + lush curly black hair made of many small spheres (Aizer)
     const fadeCap = new THREE.Mesh(
@@ -937,8 +972,8 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     }
   }
 
-  // Skin-specific Headwear (smooth rounded geometry)
-  if (skinId === 'lab_coat') {
+  // Outfit-specific Headwear (worn cleanly on ANY character)
+  if (resolvedOutfit === 'lab_coat') {
     const goggleLensMat = new THREE.MeshStandardMaterial({
       color: 0x7dd3fc,
       roughness: 0.1,
@@ -956,12 +991,12 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     goggleVisor.scale.set(1.0, 1.0, 0.65);
     goggleVisor.position.set(0, 0.385, -0.22);
     head.add(goggleVisor);
-  } else if (skinId === 'sports_kit') {
+  } else if (resolvedOutfit === 'sports_kit') {
     const headband = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.03, 10, 24), trimMat);
     headband.rotation.x = Math.PI / 2 - 0.14;
     headband.position.set(0, 0.365, 0.01);
     head.add(headband);
-  } else if (skinId === 'engineering') {
+  } else if (resolvedOutfit === 'engineering') {
     const helmetMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.22, metalness: 0.12 });
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(0.275, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.5),
@@ -974,7 +1009,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.305, 0.305, 0.032, 24), helmetMat);
     brim.position.set(0, 0.37, -0.04);
     head.add(brim);
-  } else if (skinId === 'kente_grad') {
+  } else if (resolvedOutfit === 'kente_grad') {
     const capMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.68 });
     const tasselMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.38, metalness: 0.3 });
 
@@ -1008,7 +1043,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     shoulder.castShadow = true;
     armPivot.add(shoulder);
 
-    const isShortSleeve = skinId === 'sports_kit';
+    const isShortSleeve = outfitVisualId === 'sports_kit';
     if (isShortSleeve) {
       const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.082, 0.1, 10, 16), sleeveMat);
       sleeve.position.y = -0.09;
@@ -1066,7 +1101,7 @@ export function createPlayerRig(textures: TextureBundle, skinId: SkinId = 'defau
     kneePivot.position.set(0, -0.36, 0);
     legPivot.add(kneePivot);
 
-    if (skinId === 'sports_kit' || isAma) {
+    if (outfitVisualId === 'sports_kit' || outfitVisualId === 'ama') {
       const calf = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.14, 10, 16), skinMat);
       calf.position.y = -0.12;
       calf.castShadow = true;
