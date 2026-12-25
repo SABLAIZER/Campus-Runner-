@@ -153,7 +153,7 @@ function CampusRunnerApp() {
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => soundEngine.getSettings());
   const [nowPlaying, setNowPlaying] = useState<NowPlayingState>({
     trackId: soundEngine.getSettings().trackId,
-    title: 'When The Saints',
+    title: 'Love Groove',
     mode: 'menu',
     lyric: '',
     active: false,

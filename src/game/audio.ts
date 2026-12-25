@@ -1,4 +1,5 @@
 export type MusicTrackId =
+  | 'mixkit_love'
   | 'when_the_saints'
   | 'ode_to_joy'
   | 'campus_anthem'
@@ -14,7 +15,8 @@ export interface MusicTrackMeta {
   bpm: number;
   stepMs: number;
   totalSteps: number;
-  style?: 'classic' | 'emotrap';
+  style?: 'classic' | 'emotrap' | 'audio';
+  audioSrc?: string;
 }
 
 interface NoteEvent {
@@ -51,12 +53,13 @@ export interface AudioSettings {
 }
 
 const AUDIO_STORAGE_KEY = 'campus_runner_audio_v1';
+const MIXKIT_DEFAULT_MIGRATION_KEY = 'campus_runner_mixkit_love_default_v1';
 
 const DEFAULT_SETTINGS: AudioSettings = {
   sfxVolume: 0.8,
   musicVolume: 0.55,
   muted: false,
-  trackId: 'when_the_saints',
+  trackId: 'mixkit_love',
   showLyrics: true,
 };
 
@@ -464,7 +467,33 @@ const NEON_SWITCH: MusicTrackData = {
   ],
 };
 
+// ---------- MIXKIT ROYALTY-FREE TRACK: "Love" (Funk / Groovy Instrumental) ----------
+const MIXKIT_LOVE: MusicTrackData = {
+  id: 'mixkit_love',
+  title: 'Love Groove',
+  subtitle: 'Mixkit Royalty-Free Funk',
+  bpm: 112,
+  stepMs: 268,
+  totalSteps: 64,
+  style: 'audio',
+  audioSrc: '/assets/aistudio/mixkit-love-787_ae0bad35.mp3',
+  melody: [],
+  bass: [],
+  chords: [],
+  lyrics: [],
+};
+
 export const MUSIC_TRACKS: MusicTrackMeta[] = [
+  {
+    id: MIXKIT_LOVE.id,
+    title: MIXKIT_LOVE.title,
+    subtitle: MIXKIT_LOVE.subtitle,
+    bpm: MIXKIT_LOVE.bpm,
+    stepMs: MIXKIT_LOVE.stepMs,
+    totalSteps: MIXKIT_LOVE.totalSteps,
+    style: 'audio',
+    audioSrc: MIXKIT_LOVE.audioSrc,
+  },
   {
     id: WHEN_THE_SAINTS.id,
     title: WHEN_THE_SAINTS.title,
@@ -522,6 +551,7 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
 ];
 
 const TRACK_MAP: Record<MusicTrackId, MusicTrackData> = {
+  mixkit_love: MIXKIT_LOVE,
   when_the_saints: WHEN_THE_SAINTS,
   ode_to_joy: ODE_TO_JOY,
   campus_anthem: CAMPUS_ANTHEM,
@@ -537,6 +567,7 @@ function clamp01(value: number): number {
 
 function isValidTrackId(raw: unknown): raw is MusicTrackId {
   return (
+    raw === 'mixkit_love' ||
     raw === 'when_the_saints' ||
     raw === 'ode_to_joy' ||
     raw === 'campus_anthem' ||
@@ -549,9 +580,18 @@ function isValidTrackId(raw: unknown): raw is MusicTrackId {
 function loadAudioSettings(): AudioSettings {
   try {
     const raw = localStorage.getItem(AUDIO_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) {
+      localStorage.setItem(MIXKIT_DEFAULT_MIGRATION_KEY, '1');
+      return { ...DEFAULT_SETTINGS };
+    }
     const parsed = JSON.parse(raw) as Partial<AudioSettings>;
-    return {
+    const migrated = localStorage.getItem(MIXKIT_DEFAULT_MIGRATION_KEY) === '1';
+    const nextTrackId: MusicTrackId = migrated
+      ? isValidTrackId(parsed.trackId)
+        ? parsed.trackId
+        : DEFAULT_SETTINGS.trackId
+      : DEFAULT_SETTINGS.trackId;
+    const loaded: AudioSettings = {
       sfxVolume:
         typeof parsed.sfxVolume === 'number' ? clamp01(parsed.sfxVolume) : DEFAULT_SETTINGS.sfxVolume,
       musicVolume:
@@ -559,10 +599,15 @@ function loadAudioSettings(): AudioSettings {
           ? clamp01(parsed.musicVolume)
           : DEFAULT_SETTINGS.musicVolume,
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
-      trackId: isValidTrackId(parsed.trackId) ? parsed.trackId : DEFAULT_SETTINGS.trackId,
+      trackId: nextTrackId,
       showLyrics:
         typeof parsed.showLyrics === 'boolean' ? parsed.showLyrics : DEFAULT_SETTINGS.showLyrics,
     };
+    if (!migrated) {
+      localStorage.setItem(MIXKIT_DEFAULT_MIGRATION_KEY, '1');
+      saveAudioSettings(loaded);
+    }
+    return loaded;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -601,11 +646,19 @@ class SoundEngine {
   private currentLyric = '';
   private nowPlayingListeners = new Set<(state: NowPlayingState) => void>();
 
+  // Built-in royalty-free MP3 soundtrack player
+  private trackAudioEl: HTMLAudioElement | null = null;
+  private trackAudioSrc: string | null = null;
+
   // Private device-local audio/video soundtrack (never uploaded or stored)
   private customAudioEl: HTMLAudioElement | null = null;
   private customAudioUrl: string | null = null;
   private customAudioName: string | null = null;
   private customAudioActive = false;
+
+  private isAudioTrackActive(): boolean {
+    return !this.customAudioActive && Boolean(TRACK_MAP[this.settings.trackId].audioSrc);
+  }
 
   private ensureContext(allowWhenMuted = false): AudioContext | null {
     if (this.settings.muted && !allowWhenMuted) return null;
@@ -641,20 +694,20 @@ class SoundEngine {
 
   private applyGainLevels(): void {
     const modeMul = this.musicMode === 'menu' ? 0.34 : 0.48;
-    const customVol =
+    const htmlAudioVol =
       this.settings.muted || this.musicPaused || !this.musicActive
         ? 0
         : clamp01(this.settings.musicVolume * (this.musicMode === 'menu' ? 0.65 : 0.92));
 
+    const shouldPlayMusic =
+      this.musicActive &&
+      !this.musicPaused &&
+      !this.settings.muted &&
+      this.settings.musicVolume > 0.005;
+
     if (this.customAudioEl) {
-      this.customAudioEl.volume = customVol;
-      if (
-        this.customAudioActive &&
-        this.musicActive &&
-        !this.musicPaused &&
-        !this.settings.muted &&
-        this.settings.musicVolume > 0.005
-      ) {
+      this.customAudioEl.volume = htmlAudioVol;
+      if (this.customAudioActive && shouldPlayMusic) {
         if (this.customAudioEl.paused) {
           this.customAudioEl.play().catch(() => {});
         }
@@ -663,11 +716,40 @@ class SoundEngine {
       }
     }
 
+    const activeTrackSrc = TRACK_MAP[this.settings.trackId].audioSrc;
+    if (!this.customAudioActive && activeTrackSrc && typeof window !== 'undefined') {
+      if (!this.trackAudioEl) {
+        this.trackAudioEl = new Audio();
+        this.trackAudioEl.loop = true;
+        this.trackAudioEl.preload = 'auto';
+        this.trackAudioEl.setAttribute('playsinline', '');
+      }
+      if (this.trackAudioSrc !== activeTrackSrc) {
+        this.trackAudioEl.src = activeTrackSrc;
+        this.trackAudioSrc = activeTrackSrc;
+        this.trackAudioEl.load();
+      }
+      this.trackAudioEl.volume = htmlAudioVol;
+      if (shouldPlayMusic) {
+        if (this.trackAudioEl.paused) {
+          this.trackAudioEl.play().then(() => this.emitNowPlaying()).catch(() => {});
+        }
+      } else if (!this.trackAudioEl.paused) {
+        this.trackAudioEl.pause();
+      }
+    } else if (this.trackAudioEl && !this.trackAudioEl.paused) {
+      this.trackAudioEl.pause();
+    }
+
     if (!this.ctx || !this.sfxGain || !this.musicGain) return;
     const now = this.ctx.currentTime;
     const targetSfx = this.settings.muted ? 0 : this.settings.sfxVolume;
     const targetMusic =
-      this.customAudioActive || this.settings.muted || this.musicPaused || !this.musicActive
+      this.customAudioActive ||
+      this.isAudioTrackActive() ||
+      this.settings.muted ||
+      this.musicPaused ||
+      !this.musicActive
         ? 0
         : this.settings.musicVolume * modeMul;
     this.sfxGain.gain.setTargetAtTime(targetSfx, now, 0.02);
@@ -691,6 +773,7 @@ class SoundEngine {
         isCustom: true,
       };
     }
+    const audioTrackUnlocked = Boolean(this.trackAudioEl && !this.trackAudioEl.paused);
     return {
       trackId: track.id,
       title: track.title,
@@ -701,7 +784,7 @@ class SoundEngine {
         !this.musicPaused &&
         !this.settings.muted &&
         this.settings.musicVolume > 0.005,
-      unlocked: Boolean(this.ctx && this.ctx.state === 'running'),
+      unlocked: audioTrackUnlocked || Boolean(this.ctx && this.ctx.state === 'running'),
       isCustom: false,
     };
   }
@@ -721,6 +804,7 @@ class SoundEngine {
 
   public unlock(): void {
     this.ensureContext(true);
+    this.applyGainLevels();
     this.emitNowPlaying();
   }
 
@@ -815,7 +899,7 @@ class SoundEngine {
       this.customAudioUrl = null;
     }
     this.customAudioName = null;
-    if (this.musicActive && this.musicTimer === null) {
+    if (this.musicActive && !this.isAudioTrackActive() && this.musicTimer === null) {
       this.restartMusicScheduler();
     }
     this.applyGainLevels();
@@ -824,6 +908,7 @@ class SoundEngine {
 
   public setTrack(trackId: MusicTrackId): void {
     if (!isValidTrackId(trackId)) return;
+    const prevTrackId = this.settings.trackId;
     if (this.customAudioActive) {
       this.customAudioActive = false;
       this.customAudioEl?.pause();
@@ -832,6 +917,13 @@ class SoundEngine {
     saveAudioSettings(this.settings);
     this.musicStep = 0;
     this.currentLyric = TRACK_MAP[trackId].lyrics[0]?.text ?? '';
+    if (TRACK_MAP[trackId].audioSrc && prevTrackId !== trackId && this.trackAudioEl) {
+      try {
+        this.trackAudioEl.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata is loaded
+      }
+    }
     if (this.musicActive) {
       this.restartMusicScheduler();
     }
@@ -1107,6 +1199,9 @@ class SoundEngine {
     }
 
     const track = TRACK_MAP[this.settings.trackId];
+    if (track.audioSrc) {
+      return;
+    }
     const stepSec = track.stepMs / 1000;
 
     this.musicTimer = window.setInterval(() => {
@@ -1264,7 +1359,7 @@ class SoundEngine {
     this.musicPaused = false;
     this.ensureContext(true);
     this.applyGainLevels();
-    if (this.customAudioActive) {
+    if (this.customAudioActive || this.isAudioTrackActive()) {
       if (this.musicTimer !== null) {
         window.clearInterval(this.musicTimer);
         this.musicTimer = null;
