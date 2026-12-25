@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
   Award,
   Check,
+  CloudRain,
   Coins,
   Crown,
   Flag,
@@ -28,6 +29,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -120,6 +122,8 @@ const INITIAL_HUD: HudSnapshot = {
   coinCombo: 0,
   maxCombo: 0,
   timeOfDayLabel: 'Golden Hour',
+  weatherLabel: 'Clear',
+  weatherKind: 'clear',
 };
 
 function formatTime(sec: number): string {
@@ -944,6 +948,20 @@ function CampusRunnerApp() {
                 </span>
               )}
             </div>
+            {hud.phase === 'playing' && hud.weatherKind !== 'clear' && (
+              <div
+                className={`mt-1 inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold tracking-wide ${
+                  hud.weatherKind === 'rain' ? 'text-sky-300' : 'text-amber-300'
+                }`}
+              >
+                {hud.weatherKind === 'rain' ? (
+                  <CloudRain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Wind className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{hud.weatherLabel}</span>
+              </div>
+            )}
             {hud.phase === 'playing' && hud.currentCampus && (
               <div className="mt-1 text-[11px] sm:text-xs font-bold tracking-wide text-emerald-300 truncate max-w-[165px] sm:max-w-none">
                 {hud.currentCampus}

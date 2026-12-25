@@ -69,7 +69,7 @@ export function AudioSettingsModal({
         <div className="mt-5">
           <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
             <Music className="h-3.5 w-3.5" aria-hidden="true" />
-            Choose Sing-Along Song
+            Choose Music Track
           </div>
           <div className="space-y-1.5">
             {MUSIC_TRACKS.map((track) => {

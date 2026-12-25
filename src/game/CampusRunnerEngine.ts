@@ -55,6 +55,7 @@ import {
 } from './raceTypes';
 
 export type GamePhase = 'start' | 'playing' | 'gameover';
+export type WeatherKind = 'clear' | 'rain' | 'harmattan';
 
 export type ObstacleKind = 'trotro' | 'wooden_barrier' | 'pothole' | 'low_barrier';
 export type PowerUpKind = 'speed' | 'magnet' | 'freeze';
@@ -112,6 +113,8 @@ export interface HudSnapshot {
   coinCombo: number;
   maxCombo: number;
   timeOfDayLabel: string;
+  weatherLabel: string;
+  weatherKind: WeatherKind;
 }
 
 interface ActiveObstacle {
@@ -292,6 +295,7 @@ const COIN_MAGNET_RANGE = 20.0;
 const DOUBLE_TAP_MS = 340;
 const TAP_MAX_MOVE = 18;
 const DAY_CYCLE_DURATION = 96;
+const WEATHER_CYCLE_DURATION = 94;
 const COMBO_DECAY_SECONDS = 1.65;
 const MAX_COIN_COMBO = 5;
 const MOVING_TROTRO_EXTRA_SPEED = 12.5;
@@ -435,6 +439,33 @@ export class CampusRunnerEngine {
   private bgColorRef!: THREE.Color;
   private streetLampBulbMats: THREE.MeshStandardMaterial[] = [];
   private dustPoints: THREE.Points;
+
+  // Dynamic weather systems (Tropical Rain & Harmattan Dust Storm)
+  private rainLines!: THREE.LineSegments;
+  private rainLineMat!: THREE.LineBasicMaterial;
+  private rainSpeeds = new Float32Array(0);
+  private rainBaseX = new Float32Array(0);
+  private rainBaseY = new Float32Array(0);
+  private rainBaseZ = new Float32Array(0);
+  private rainLengths = new Float32Array(0);
+  private rainSplashes!: THREE.Points;
+  private rainSplashMat!: THREE.PointsMaterial;
+  private rainSplashVel = new Float32Array(0);
+  private rainDropTex!: THREE.CanvasTexture;
+  private harmattanPoints!: THREE.Points;
+  private harmattanPointMat!: THREE.PointsMaterial;
+  private harmattanVel = new Float32Array(0);
+  private harmattanDustTex!: THREE.CanvasTexture;
+  private harmattanStreaks!: THREE.LineSegments;
+  private harmattanStreakMat!: THREE.LineBasicMaterial;
+  private harmattanStreakSpeeds = new Float32Array(0);
+  private harmattanStreakLen = new Float32Array(0);
+  private weatherKind: WeatherKind = 'clear';
+  private weatherTime = 0;
+  private rainIntensity = 0;
+  private harmattanIntensity = 0;
+  private lightningTimer = 5.5;
+  private lightningFlash = 0;
 
   private player: CharacterRig;
   private lecturer: CharacterRig;
@@ -838,6 +869,9 @@ export class CampusRunnerEngine {
     });
     this.dustPoints = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustPoints);
+
+    // Dynamic tropical rain & Harmattan dust storm particle layers
+    this.initWeatherSystems();
 
     // Dynamic sunlight rig paired with cool sky hemisphere fill
     this.hemiLight = new THREE.HemisphereLight(0xaad2f5, 0x8a5d3b, 1.05);
@@ -1661,6 +1695,13 @@ export class CampusRunnerEngine {
     this.maxCombo = 0;
     this.hitStopTimer = 0;
     this.dayCycleTime = 0;
+    this.weatherTime = 0;
+    this.weatherKind = 'clear';
+    this.rainIntensity = 0;
+    this.harmattanIntensity = 0;
+    this.lightningTimer = 5.5;
+    this.lightningFlash = 0;
+    this.applyWeatherVisibility();
     this.updateDayNightCycle(0);
     this.lastTapTime = 0;
     this.eventBanner = null;
@@ -2454,6 +2495,13 @@ export class CampusRunnerEngine {
   private update(dt: number, timeSec: number): void {
     // Animate Ghana flags & cheering spectators regardless of phase
     this.animateCampusProps(timeSec);
+    if (this.phase === 'start' && (this.rainIntensity > 0.002 || this.harmattanIntensity > 0.002)) {
+      this.rainIntensity = THREE.MathUtils.damp(this.rainIntensity, 0, 3.0, dt);
+      this.harmattanIntensity = THREE.MathUtils.damp(this.harmattanIntensity, 0, 3.0, dt);
+      this.lightningFlash = 0;
+      this.updateWeatherParticles(dt, 4, timeSec);
+      this.updateDayNightCycle(this.dayCycleTime);
+    }
     this.updateParticles(dt);
 
     if (this.phase === 'start') {
@@ -2538,6 +2586,10 @@ export class CampusRunnerEngine {
     this.timeSincePowerUp += dt;
     this.timeSinceGift += dt;
     this.dayCycleTime = (this.dayCycleTime + dt) % DAY_CYCLE_DURATION;
+    const weatherSpeed = this.activeFreeze
+      ? this.currentSpeed * TIME_FREEZE_FACTOR
+      : this.currentSpeed;
+    this.updateWeather(dt, weatherSpeed, timeSec);
     this.updateDayNightCycle(this.dayCycleTime);
 
     // Coin combo decay timer
@@ -3568,7 +3620,376 @@ export class CampusRunnerEngine {
       this.streetLampBulbMats[i].emissiveIntensity = lampGlow;
     }
 
+    // Blend sky, fog, and lighting smoothly with active Tropical Rain / Harmattan storm
+    const rInt = this.rainIntensity;
+    const hInt = this.harmattanIntensity;
+    const flash = this.lightningFlash;
+
+    if (rInt > 0.002) {
+      _tmpColorA.setHex(0x1b2b3d);
+      this.skyUniforms.uZenith.value.lerp(_tmpColorA, rInt * 0.78);
+      _tmpColorA.setHex(0x364d63);
+      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, rInt * 0.76);
+      _tmpColorA.setHex(0x6d8296);
+      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, rInt * 0.74);
+      _tmpColorA.setHex(0x465361);
+      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, rInt * 0.72);
+      _tmpColorA.setHex(0xa8c4de);
+      this.sunLight.color.lerp(_tmpColorA, rInt * 0.65);
+      _tmpColorA.setHex(0x8faac4);
+      this.hemiLight.color.lerp(_tmpColorA, rInt * 0.6);
+      this.sunLight.intensity *= 1 - rInt * 0.42;
+      this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, 0.86, rInt * 0.65);
+      this.rimLight.intensity *= 1 - rInt * 0.35;
+      this.renderer.toneMappingExposure -= rInt * 0.08;
+    }
+
+    if (hInt > 0.002) {
+      _tmpColorA.setHex(0x8d6947);
+      this.skyUniforms.uZenith.value.lerp(_tmpColorA, hInt * 0.8);
+      _tmpColorA.setHex(0xb88b5a);
+      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, hInt * 0.82);
+      _tmpColorA.setHex(0xd8a96f);
+      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, hInt * 0.85);
+      _tmpColorA.setHex(0xb2814c);
+      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, hInt * 0.8);
+      _tmpColorA.setHex(0xf2c58a);
+      this.sunLight.color.lerp(_tmpColorA, hInt * 0.75);
+      _tmpColorA.setHex(0xd9b382);
+      this.hemiLight.color.lerp(_tmpColorA, hInt * 0.7);
+      _tmpColorA.setHex(0x7c5732);
+      this.hemiLight.groundColor.lerp(_tmpColorA, hInt * 0.7);
+      this.sunLight.intensity *= 1 - hInt * 0.28;
+      this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, 0.96, hInt * 0.55);
+      this.renderer.toneMappingExposure -= hInt * 0.04;
+    }
+
+    if (flash > 0.01) {
+      _tmpColorA.setHex(0xe2eeff);
+      this.skyUniforms.uZenith.value.lerp(_tmpColorA, flash * 0.55);
+      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, flash * 0.5);
+      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, flash * 0.42);
+      this.hemiLight.intensity += flash * 1.1;
+      this.renderer.toneMappingExposure += flash * 0.16;
+    }
+
+    this.bgColorRef.copy(this.skyUniforms.uHorizon.value);
+    this.fogRef.color.copy(this.skyUniforms.uHorizon.value);
+    const fogNear = 44 - rInt * 16 - hInt * 20;
+    const fogFar = 134 - rInt * 36 - hInt * 46;
+    this.fogRef.near = Math.max(22, fogNear);
+    this.fogRef.far = Math.max(76, fogFar);
+
+    const dustMat = this.dustPoints.material as THREE.PointsMaterial;
+    dustMat.opacity = Math.max(0.06, 0.45 * (1 - rInt * 0.9 - hInt * 0.55));
+
     this.timeOfDayLabel = s < 0.5 ? a.label : b.label;
+  }
+
+  private initWeatherSystems(): void {
+    // Procedural soft circular droplet texture for road splashes
+    const dropCanvas = document.createElement('canvas');
+    dropCanvas.width = 32;
+    dropCanvas.height = 32;
+    const dctx = dropCanvas.getContext('2d');
+    if (dctx) {
+      const grad = dctx.createRadialGradient(16, 16, 2, 16, 16, 15);
+      grad.addColorStop(0, 'rgba(225, 244, 255, 1)');
+      grad.addColorStop(0.45, 'rgba(186, 224, 255, 0.72)');
+      grad.addColorStop(1, 'rgba(186, 224, 255, 0)');
+      dctx.fillStyle = grad;
+      dctx.fillRect(0, 0, 32, 32);
+    }
+    this.rainDropTex = new THREE.CanvasTexture(dropCanvas);
+    this.rainDropTex.colorSpace = THREE.SRGBColorSpace;
+
+    // Procedural wispy dust puff texture for Harmattan sand clouds
+    const dustCanvas = document.createElement('canvas');
+    dustCanvas.width = 64;
+    dustCanvas.height = 64;
+    const hctx = dustCanvas.getContext('2d');
+    if (hctx) {
+      const grad = hctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+      grad.addColorStop(0, 'rgba(235, 192, 134, 0.92)');
+      grad.addColorStop(0.5, 'rgba(216, 166, 104, 0.42)');
+      grad.addColorStop(1, 'rgba(216, 166, 104, 0)');
+      hctx.fillStyle = grad;
+      hctx.fillRect(0, 0, 64, 64);
+    }
+    this.harmattanDustTex = new THREE.CanvasTexture(dustCanvas);
+    this.harmattanDustTex.colorSpace = THREE.SRGBColorSpace;
+
+    // 1. Tropical Rain angled falling streaks (single draw call)
+    const rainCount = 460;
+    const rainPositions = new Float32Array(rainCount * 2 * 3);
+    this.rainBaseX = new Float32Array(rainCount);
+    this.rainBaseY = new Float32Array(rainCount);
+    this.rainBaseZ = new Float32Array(rainCount);
+    this.rainSpeeds = new Float32Array(rainCount);
+    this.rainLengths = new Float32Array(rainCount);
+    for (let i = 0; i < rainCount; i++) {
+      this.rainBaseX[i] = (Math.random() - 0.5) * 28;
+      this.rainBaseY[i] = Math.random() * 19 + 0.4;
+      this.rainBaseZ[i] = -Math.random() * 44 + 8;
+      this.rainSpeeds[i] = 32 + Math.random() * 14;
+      this.rainLengths[i] = 1.05 + Math.random() * 0.95;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    this.rainLineMat = new THREE.LineBasicMaterial({
+      color: 0xcbe8ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainLineMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // 2. Road-level Rain Splashes
+    const splashCount = 110;
+    const splashPositions = new Float32Array(splashCount * 3);
+    this.rainSplashVel = new Float32Array(splashCount);
+    for (let i = 0; i < splashCount; i++) {
+      splashPositions[i * 3] = (Math.random() - 0.5) * 14;
+      splashPositions[i * 3 + 1] = 0.05 + Math.random() * 0.42;
+      splashPositions[i * 3 + 2] = -Math.random() * 32 + 5;
+      this.rainSplashVel[i] = 1.2 + Math.random() * 1.4;
+    }
+    const splashGeo = new THREE.BufferGeometry();
+    splashGeo.setAttribute('position', new THREE.BufferAttribute(splashPositions, 3));
+    this.rainSplashMat = new THREE.PointsMaterial({
+      color: 0xdff2ff,
+      map: this.rainDropTex,
+      size: 0.24,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.rainSplashes = new THREE.Points(splashGeo, this.rainSplashMat);
+    this.rainSplashes.frustumCulled = false;
+    this.rainSplashes.visible = false;
+    this.scene.add(this.rainSplashes);
+
+    // 3. Harmattan Swirling Dust Clouds
+    const harmattanCount = 300;
+    const hPositions = new Float32Array(harmattanCount * 3);
+    this.harmattanVel = new Float32Array(harmattanCount);
+    for (let i = 0; i < harmattanCount; i++) {
+      hPositions[i * 3] = (Math.random() - 0.5) * 28;
+      hPositions[i * 3 + 1] = 0.35 + Math.random() * 7.8;
+      hPositions[i * 3 + 2] = -Math.random() * 44 + 8;
+      this.harmattanVel[i] = 10 + Math.random() * 9;
+    }
+    const hGeo = new THREE.BufferGeometry();
+    hGeo.setAttribute('position', new THREE.BufferAttribute(hPositions, 3));
+    this.harmattanPointMat = new THREE.PointsMaterial({
+      color: 0xe6b475,
+      map: this.harmattanDustTex,
+      size: 0.62,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.harmattanPoints = new THREE.Points(hGeo, this.harmattanPointMat);
+    this.harmattanPoints.frustumCulled = false;
+    this.harmattanPoints.visible = false;
+    this.scene.add(this.harmattanPoints);
+
+    // 4. Harmattan Horizontal Cross-Wind Dust Streaks
+    const streakCount = 110;
+    const sPositions = new Float32Array(streakCount * 2 * 3);
+    this.harmattanStreakSpeeds = new Float32Array(streakCount);
+    this.harmattanStreakLen = new Float32Array(streakCount);
+    for (let i = 0; i < streakCount; i++) {
+      const x = (Math.random() - 0.5) * 28;
+      const y = 0.4 + Math.random() * 6.4;
+      const z = -Math.random() * 38 + 6;
+      const len = 1.6 + Math.random() * 2.1;
+      sPositions[i * 6] = x;
+      sPositions[i * 6 + 1] = y;
+      sPositions[i * 6 + 2] = z;
+      sPositions[i * 6 + 3] = x - len;
+      sPositions[i * 6 + 4] = y + 0.08;
+      sPositions[i * 6 + 5] = z;
+      this.harmattanStreakSpeeds[i] = 19 + Math.random() * 14;
+      this.harmattanStreakLen[i] = len;
+    }
+    const sGeo = new THREE.BufferGeometry();
+    sGeo.setAttribute('position', new THREE.BufferAttribute(sPositions, 3));
+    this.harmattanStreakMat = new THREE.LineBasicMaterial({
+      color: 0xf0c994,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.harmattanStreaks = new THREE.LineSegments(sGeo, this.harmattanStreakMat);
+    this.harmattanStreaks.frustumCulled = false;
+    this.harmattanStreaks.visible = false;
+    this.scene.add(this.harmattanStreaks);
+  }
+
+  private updateWeather(dt: number, roadSpeed: number, timeSec: number): void {
+    this.weatherTime = (this.weatherTime + dt) % WEATHER_CYCLE_DURATION;
+    let nextWeather: WeatherKind = 'clear';
+    if (this.weatherTime >= 18 && this.weatherTime < 46) {
+      nextWeather = 'rain';
+    } else if (this.weatherTime >= 64) {
+      nextWeather = 'harmattan';
+    }
+
+    if (nextWeather !== this.weatherKind) {
+      this.weatherKind = nextWeather;
+      if (nextWeather === 'rain') {
+        this.triggerBanner('TROPICAL RAIN ROLLING IN!');
+        this.lightningTimer = 3.5 + Math.random() * 4.0;
+      } else if (nextWeather === 'harmattan') {
+        this.triggerBanner('HARMATTAN DUST STORM!');
+      } else {
+        this.triggerBanner('SKIES CLEARING UP!');
+      }
+      this.pushHud(true);
+    }
+
+    const rainTarget = this.weatherKind === 'rain' ? 1 : 0;
+    const harmattanTarget = this.weatherKind === 'harmattan' ? 1 : 0;
+    this.rainIntensity = THREE.MathUtils.damp(this.rainIntensity, rainTarget, 0.85, dt);
+    this.harmattanIntensity = THREE.MathUtils.damp(this.harmattanIntensity, harmattanTarget, 0.75, dt);
+
+    // Subtle distant lightning pulse during heavy tropical downpour
+    if (this.lightningFlash > 0.001) {
+      this.lightningFlash *= Math.exp(-8.5 * dt);
+    } else {
+      this.lightningFlash = 0;
+    }
+    if (this.rainIntensity > 0.65) {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningFlash = 0.78;
+        this.lightningTimer = 5.5 + Math.random() * 6.0;
+      }
+    }
+
+    this.updateWeatherParticles(dt, roadSpeed, timeSec);
+  }
+
+  private applyWeatherVisibility(): void {
+    const showRain = this.rainIntensity > 0.01;
+    const showHarmattan = this.harmattanIntensity > 0.01;
+    this.rainLines.visible = showRain;
+    this.rainSplashes.visible = showRain;
+    this.harmattanPoints.visible = showHarmattan;
+    this.harmattanStreaks.visible = showHarmattan;
+    this.rainLineMat.opacity = 0.56 * this.rainIntensity;
+    this.rainSplashMat.opacity = 0.64 * this.rainIntensity;
+    this.harmattanPointMat.opacity = 0.44 * this.harmattanIntensity;
+    this.harmattanStreakMat.opacity = 0.28 * this.harmattanIntensity;
+  }
+
+  private updateWeatherParticles(dt: number, roadSpeed: number, timeSec: number): void {
+    this.applyWeatherVisibility();
+    const px = this.playerX;
+
+    if (this.rainIntensity > 0.01) {
+      const rAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
+      const rArr = rAttr.array as Float32Array;
+      const count = this.rainBaseX.length;
+      const windX = -5.4;
+      const sweepZ = roadSpeed * 0.42;
+      for (let i = 0; i < count; i++) {
+        const vy = this.rainSpeeds[i];
+        let x = this.rainBaseX[i] + windX * dt;
+        let y = this.rainBaseY[i] - vy * dt;
+        let z = this.rainBaseZ[i] + sweepZ * dt;
+
+        if (y < 0) {
+          y = 14 + Math.random() * 5.5;
+          x = px + (Math.random() - 0.5) * 26;
+          z = -Math.random() * 44 + 8;
+        }
+        if (x < px - 15) x += 30;
+        if (z > 9) z = -38 - Math.random() * 8;
+
+        this.rainBaseX[i] = x;
+        this.rainBaseY[i] = y;
+        this.rainBaseZ[i] = z;
+
+        const len = this.rainLengths[i];
+        const idx = i * 6;
+        rArr[idx] = x;
+        rArr[idx + 1] = y;
+        rArr[idx + 2] = z;
+        rArr[idx + 3] = x + windX * 0.025 * len;
+        rArr[idx + 4] = y + len;
+        rArr[idx + 5] = z - 0.16 * len;
+      }
+      rAttr.needsUpdate = true;
+
+      const sAttr = this.rainSplashes.geometry.attributes.position as THREE.BufferAttribute;
+      const sArr = sAttr.array as Float32Array;
+      for (let i = 0; i < sAttr.count; i++) {
+        const idx = i * 3;
+        let x = sArr[idx];
+        let y = sArr[idx + 1] + this.rainSplashVel[i] * dt;
+        let z = sArr[idx + 2] + roadSpeed * 0.68 * dt;
+        this.rainSplashVel[i] -= 7.8 * dt;
+        if (y < 0.04 || z > 6) {
+          x = px + (Math.random() - 0.5) * 14;
+          y = 0.06;
+          z = -Math.random() * 32 + 4;
+          this.rainSplashVel[i] = 1.6 + Math.random() * 1.4;
+        }
+        sArr[idx] = x;
+        sArr[idx + 1] = y;
+        sArr[idx + 2] = z;
+      }
+      sAttr.needsUpdate = true;
+    }
+
+    if (this.harmattanIntensity > 0.01) {
+      const hAttr = this.harmattanPoints.geometry.attributes.position as THREE.BufferAttribute;
+      const hArr = hAttr.array as Float32Array;
+      for (let i = 0; i < hAttr.count; i++) {
+        const idx = i * 3;
+        let x = hArr[idx] + this.harmattanVel[i] * dt;
+        let y = hArr[idx + 1] + Math.sin(timeSec * 2.2 + i * 0.7) * 0.9 * dt;
+        let z = hArr[idx + 2] + roadSpeed * 0.48 * dt;
+        if (x > px + 16 || z > 9) {
+          x = px - 15 - Math.random() * 4;
+          y = 0.35 + Math.random() * 7.6;
+          z = -Math.random() * 42 + 6;
+        }
+        if (y < 0.25) y = 0.35;
+        if (y > 8.6) y = 7.8;
+        hArr[idx] = x;
+        hArr[idx + 1] = y;
+        hArr[idx + 2] = z;
+      }
+      hAttr.needsUpdate = true;
+
+      const wsAttr = this.harmattanStreaks.geometry.attributes.position as THREE.BufferAttribute;
+      const wsArr = wsAttr.array as Float32Array;
+      for (let i = 0; i < this.harmattanStreakSpeeds.length; i++) {
+        const idx = i * 6;
+        let x = wsArr[idx] + this.harmattanStreakSpeeds[i] * dt;
+        let y = wsArr[idx + 1];
+        let z = wsArr[idx + 2] + roadSpeed * 0.55 * dt;
+        if (x > px + 18 || z > 8) {
+          x = px - 16 - Math.random() * 6;
+          y = 0.45 + Math.random() * 6.2;
+          z = -Math.random() * 36 + 5;
+        }
+        const len = this.harmattanStreakLen[i];
+        wsArr[idx] = x;
+        wsArr[idx + 1] = y;
+        wsArr[idx + 2] = z;
+        wsArr[idx + 3] = x - len;
+        wsArr[idx + 4] = y + 0.08;
+        wsArr[idx + 5] = z - 0.1;
+      }
+      wsAttr.needsUpdate = true;
+    }
   }
 
   private pushHud(force: boolean): void {
@@ -3631,6 +4052,13 @@ export class CampusRunnerEngine {
       coinCombo: this.coinCombo,
       maxCombo: this.maxCombo,
       timeOfDayLabel: this.timeOfDayLabel,
+      weatherLabel:
+        this.weatherKind === 'rain'
+          ? 'Tropical Rain'
+          : this.weatherKind === 'harmattan'
+            ? 'Harmattan'
+            : 'Clear',
+      weatherKind: this.weatherKind,
     });
   }
 
@@ -3711,6 +4139,16 @@ export class CampusRunnerEngine {
     this.whiteSparkMat.dispose();
     this.dustPoints.geometry.dispose();
     (this.dustPoints.material as THREE.Material).dispose();
+    this.rainLines.geometry.dispose();
+    this.rainLineMat.dispose();
+    this.rainSplashes.geometry.dispose();
+    this.rainSplashMat.dispose();
+    this.rainDropTex.dispose();
+    this.harmattanPoints.geometry.dispose();
+    this.harmattanPointMat.dispose();
+    this.harmattanDustTex.dispose();
+    this.harmattanStreaks.geometry.dispose();
+    this.harmattanStreakMat.dispose();
     this.textures.dispose();
     this.envRenderTarget.dispose();
     this.renderer.dispose();

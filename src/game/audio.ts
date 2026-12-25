@@ -1,4 +1,9 @@
-export type MusicTrackId = 'when_the_saints' | 'ode_to_joy' | 'campus_anthem';
+export type MusicTrackId =
+  | 'when_the_saints'
+  | 'ode_to_joy'
+  | 'campus_anthem'
+  | 'midnight_drive'
+  | 'cloud_thoughts';
 export type MusicMode = 'menu' | 'play';
 
 export interface MusicTrackMeta {
@@ -8,6 +13,7 @@ export interface MusicTrackMeta {
   bpm: number;
   stepMs: number;
   totalSteps: number;
+  style?: 'classic' | 'emotrap';
 }
 
 interface NoteEvent {
@@ -283,6 +289,127 @@ const CAMPUS_ANTHEM: MusicTrackData = {
   ],
 };
 
+// ---------- TRACK 4: "Midnight Drive" (Original Melodic Emo-Trap, A Minor, 134 BPM) ----------
+// 8th-note grid: 1 bar = 8 steps, 8 bars = 64 steps (Am -> F -> C -> G)
+const MIDNIGHT_DRIVE: MusicTrackData = {
+  id: 'midnight_drive',
+  title: 'Midnight Drive',
+  subtitle: 'Original Emo-Trap Beat',
+  style: 'emotrap',
+  bpm: 134,
+  stepMs: 224,
+  totalSteps: 64,
+  melody: [
+    // Bars 1-2 (Am) — airy minor guitar/bell arpeggio
+    { step: 0, midi: 76, len: 3, vel: 0.95 }, // E5
+    { step: 2, midi: 72, len: 2, vel: 0.78 }, // C5
+    { step: 4, midi: 69, len: 3, vel: 0.85 }, // A4
+    { step: 6, midi: 72, len: 2, vel: 0.72 }, // C5
+    { step: 8, midi: 74, len: 3, vel: 0.92 }, // D5
+    { step: 10, midi: 72, len: 2, vel: 0.76 }, // C5
+    { step: 12, midi: 71, len: 4, vel: 0.84 }, // B4
+    // Bars 3-4 (F) — descending emotional pull
+    { step: 16, midi: 72, len: 3, vel: 0.95 }, // C5
+    { step: 18, midi: 69, len: 2, vel: 0.78 }, // A4
+    { step: 20, midi: 65, len: 3, vel: 0.85 }, // F4
+    { step: 22, midi: 69, len: 2, vel: 0.74 }, // A4
+    { step: 24, midi: 72, len: 2, vel: 0.9 }, // C5
+    { step: 26, midi: 76, len: 2, vel: 0.86 }, // E5
+    { step: 28, midi: 74, len: 4, vel: 0.9 }, // D5
+    // Bars 5-6 (C) — bittersweet lift
+    { step: 32, midi: 79, len: 3, vel: 0.96 }, // G5
+    { step: 34, midi: 76, len: 2, vel: 0.8 }, // E5
+    { step: 36, midi: 72, len: 3, vel: 0.86 }, // C5
+    { step: 38, midi: 76, len: 2, vel: 0.76 }, // E5
+    { step: 40, midi: 77, len: 3, vel: 0.9 }, // F5
+    { step: 42, midi: 76, len: 2, vel: 0.8 }, // E5
+    { step: 44, midi: 74, len: 4, vel: 0.88 }, // D5
+    // Bars 7-8 (G) — resolving turnaround
+    { step: 48, midi: 74, len: 3, vel: 0.94 }, // D5
+    { step: 50, midi: 71, len: 2, vel: 0.78 }, // B4
+    { step: 52, midi: 67, len: 3, vel: 0.84 }, // G4
+    { step: 54, midi: 71, len: 2, vel: 0.74 }, // B4
+    { step: 56, midi: 72, len: 3, vel: 0.92 }, // C5
+    { step: 58, midi: 71, len: 2, vel: 0.82 }, // B4
+    { step: 60, midi: 69, len: 4, vel: 0.88 }, // A4
+  ],
+  chords: [
+    { step: 0, midis: [45, 52, 57, 60], len: 16 }, // Am7
+    { step: 16, midis: [41, 48, 53, 57], len: 16 }, // Fmaj7
+    { step: 32, midis: [48, 55, 60, 64], len: 16 }, // C
+    { step: 48, midis: [43, 50, 55, 59], len: 16 }, // G
+  ],
+  bass: [
+    { step: 0, midi: 33, len: 6 }, { step: 10, midi: 33, len: 4 }, { step: 14, midi: 36, len: 2 },
+    { step: 16, midi: 29, len: 6 }, { step: 26, midi: 29, len: 4 }, { step: 30, midi: 33, len: 2 },
+    { step: 32, midi: 36, len: 6 }, { step: 42, midi: 36, len: 4 }, { step: 46, midi: 38, len: 2 },
+    { step: 48, midi: 31, len: 6 }, { step: 58, midi: 31, len: 4 }, { step: 62, midi: 35, len: 2 },
+  ],
+  lyrics: [
+    { step: 0, text: 'Midnight drive under campus lights...' },
+    { step: 16, text: 'Chasing dreams through the pouring rain...' },
+    { step: 32, text: 'Keep your head up, never slow down...' },
+    { step: 48, text: 'Heart racing fast, we run the night...' },
+  ],
+};
+
+// ---------- TRACK 5: "Cloud Thoughts" (Original Late-Night Trap, E Minor, 140 BPM) ----------
+// 8th-note grid: 1 bar = 8 steps, 8 bars = 64 steps (Em -> D -> C -> D)
+const CLOUD_THOUGHTS: MusicTrackData = {
+  id: 'cloud_thoughts',
+  title: 'Cloud Thoughts',
+  subtitle: 'Original Melodic Trap',
+  style: 'emotrap',
+  bpm: 140,
+  stepMs: 214,
+  totalSteps: 64,
+  melody: [
+    // Bars 1-2 (Em)
+    { step: 0, midi: 71, len: 2, vel: 0.92 }, // B4
+    { step: 2, midi: 76, len: 3, vel: 0.98 }, // E5
+    { step: 5, midi: 74, len: 2, vel: 0.8 }, // D5
+    { step: 8, midi: 71, len: 3, vel: 0.88 }, // B4
+    { step: 12, midi: 67, len: 4, vel: 0.84 }, // G4
+    // Bars 3-4 (D)
+    { step: 16, midi: 69, len: 2, vel: 0.92 }, // A4
+    { step: 18, midi: 74, len: 3, vel: 0.96 }, // D5
+    { step: 21, midi: 72, len: 2, vel: 0.8 }, // C5
+    { step: 24, midi: 69, len: 3, vel: 0.86 }, // A4
+    { step: 28, midi: 66, len: 4, vel: 0.82 }, // F#4
+    // Bars 5-6 (C)
+    { step: 32, midi: 67, len: 2, vel: 0.92 }, // G4
+    { step: 34, midi: 72, len: 3, vel: 0.98 }, // C5
+    { step: 37, midi: 71, len: 2, vel: 0.84 }, // B4
+    { step: 40, midi: 76, len: 4, vel: 0.94 }, // E5
+    { step: 44, midi: 74, len: 4, vel: 0.88 }, // D5
+    // Bars 7-8 (D)
+    { step: 48, midi: 74, len: 2, vel: 0.94 }, // D5
+    { step: 50, midi: 76, len: 2, vel: 0.9 }, // E5
+    { step: 52, midi: 74, len: 2, vel: 0.84 }, // D5
+    { step: 54, midi: 71, len: 2, vel: 0.86 }, // B4
+    { step: 56, midi: 69, len: 4, vel: 0.92 }, // A4
+    { step: 60, midi: 71, len: 4, vel: 0.88 }, // B4
+  ],
+  chords: [
+    { step: 0, midis: [40, 47, 52, 55], len: 16 }, // Em
+    { step: 16, midis: [38, 45, 50, 54], len: 16 }, // D
+    { step: 32, midis: [36, 43, 48, 52], len: 16 }, // C
+    { step: 48, midis: [38, 45, 50, 54], len: 16 }, // D
+  ],
+  bass: [
+    { step: 0, midi: 40, len: 5 }, { step: 7, midi: 40, len: 3 }, { step: 12, midi: 39, len: 4 },
+    { step: 16, midi: 38, len: 6 }, { step: 26, midi: 38, len: 4 },
+    { step: 32, midi: 36, len: 6 }, { step: 42, midi: 36, len: 4 },
+    { step: 48, midi: 38, len: 5 }, { step: 56, midi: 38, len: 3 }, { step: 61, midi: 42, len: 3 },
+  ],
+  lyrics: [
+    { step: 0, text: 'Head in the clouds, feet on the road...' },
+    { step: 16, text: 'Golden dust drifting past the gate...' },
+    { step: 32, text: 'No looking back, just breathe and run...' },
+    { step: 48, text: 'Echoes fade as we hit top speed...' },
+  ],
+};
+
 export const MUSIC_TRACKS: MusicTrackMeta[] = [
   {
     id: WHEN_THE_SAINTS.id,
@@ -291,6 +418,7 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
     bpm: WHEN_THE_SAINTS.bpm,
     stepMs: WHEN_THE_SAINTS.stepMs,
     totalSteps: WHEN_THE_SAINTS.totalSteps,
+    style: 'classic',
   },
   {
     id: ODE_TO_JOY.id,
@@ -299,6 +427,7 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
     bpm: ODE_TO_JOY.bpm,
     stepMs: ODE_TO_JOY.stepMs,
     totalSteps: ODE_TO_JOY.totalSteps,
+    style: 'classic',
   },
   {
     id: CAMPUS_ANTHEM.id,
@@ -307,6 +436,25 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
     bpm: CAMPUS_ANTHEM.bpm,
     stepMs: CAMPUS_ANTHEM.stepMs,
     totalSteps: CAMPUS_ANTHEM.totalSteps,
+    style: 'classic',
+  },
+  {
+    id: MIDNIGHT_DRIVE.id,
+    title: MIDNIGHT_DRIVE.title,
+    subtitle: MIDNIGHT_DRIVE.subtitle,
+    bpm: MIDNIGHT_DRIVE.bpm,
+    stepMs: MIDNIGHT_DRIVE.stepMs,
+    totalSteps: MIDNIGHT_DRIVE.totalSteps,
+    style: 'emotrap',
+  },
+  {
+    id: CLOUD_THOUGHTS.id,
+    title: CLOUD_THOUGHTS.title,
+    subtitle: CLOUD_THOUGHTS.subtitle,
+    bpm: CLOUD_THOUGHTS.bpm,
+    stepMs: CLOUD_THOUGHTS.stepMs,
+    totalSteps: CLOUD_THOUGHTS.totalSteps,
+    style: 'emotrap',
   },
 ];
 
@@ -314,6 +462,8 @@ const TRACK_MAP: Record<MusicTrackId, MusicTrackData> = {
   when_the_saints: WHEN_THE_SAINTS,
   ode_to_joy: ODE_TO_JOY,
   campus_anthem: CAMPUS_ANTHEM,
+  midnight_drive: MIDNIGHT_DRIVE,
+  cloud_thoughts: CLOUD_THOUGHTS,
 };
 
 function clamp01(value: number): number {
@@ -322,7 +472,13 @@ function clamp01(value: number): number {
 }
 
 function isValidTrackId(raw: unknown): raw is MusicTrackId {
-  return raw === 'when_the_saints' || raw === 'ode_to_joy' || raw === 'campus_anthem';
+  return (
+    raw === 'when_the_saints' ||
+    raw === 'ode_to_joy' ||
+    raw === 'campus_anthem' ||
+    raw === 'midnight_drive' ||
+    raw === 'cloud_thoughts'
+  );
 }
 
 function loadAudioSettings(): AudioSettings {
@@ -598,6 +754,114 @@ class SoundEngine {
     }
   }
 
+  private playEmoPluckNote(ctx: AudioContext, dest: AudioNode, now: number, freq: number, durSec: number, vel: number, isPlay: boolean): void {
+    // Glassy chorus electric-guitar / bell pluck inspired by late-night melodic trap
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    const tail = Math.max(0.45, durSec * 1.45);
+
+    osc1.type = 'triangle';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(freq, now);
+    osc2.frequency.setValueAtTime(freq * 1.004, now);
+
+    // Subtle dreamy shimmer on sustained plucks
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(4.2, now);
+    lfoGain.gain.setValueAtTime(freq * 0.005, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc1.frequency);
+    lfo.start(now + 0.05);
+    lfo.stop(now + tail + 0.04);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isPlay ? 3200 : 2300, now);
+    filter.frequency.exponentialRampToValueAtTime(680, now + tail);
+
+    const osc2Mix = ctx.createGain();
+    osc2Mix.gain.setValueAtTime(0.42, now);
+
+    const peak = (isPlay ? 0.25 : 0.2) * vel;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + tail);
+
+    osc1.connect(filter);
+    osc2.connect(osc2Mix);
+    osc2Mix.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + tail + 0.03);
+    osc2.stop(now + tail + 0.03);
+  }
+
+  private playPadChord(ctx: AudioContext, dest: AudioNode, now: number, midis: number[], durSec: number, isPlay: boolean): void {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isPlay ? 760 : 620, now);
+
+    const gain = ctx.createGain();
+    const peak = isPlay ? 0.05 : 0.042;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.22);
+    gain.gain.setValueAtTime(peak * 0.85, now + Math.max(0.3, durSec * 0.72));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durSec);
+
+    filter.connect(gain);
+    gain.connect(dest);
+
+    for (const midi of midis) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(midiToFreq(midi), now);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + durSec + 0.04);
+    }
+  }
+
+  private play808Bass(ctx: AudioContext, dest: AudioNode, now: number, freq: number, durSec: number, isPlay: boolean): void {
+    const osc = ctx.createOscillator();
+    const harm = ctx.createOscillator();
+    const harmGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    harm.type = 'triangle';
+    // Subtle punchy 808 pitch-drop attack
+    osc.frequency.setValueAtTime(freq * 1.18, now);
+    osc.frequency.exponentialRampToValueAtTime(freq, now + 0.055);
+    harm.frequency.setValueAtTime(freq * 2, now);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(280, now);
+    harmGain.gain.setValueAtTime(0.22, now);
+
+    const peak = isPlay ? 0.42 : 0.26;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.28, durSec * 1.25));
+
+    osc.connect(filter);
+    harm.connect(harmGain);
+    harmGain.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest);
+
+    osc.start(now);
+    harm.start(now);
+    osc.stop(now + Math.max(0.32, durSec * 1.28));
+    harm.stop(now + Math.max(0.32, durSec * 1.28));
+  }
+
   private playBassNote(ctx: AudioContext, dest: AudioNode, now: number, freq: number, durSec: number, isPlay: boolean): void {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -703,52 +967,113 @@ class SoundEngine {
         }
       }
 
-      // Sing-along lead melody
+      const isEmoTrap = track.style === 'emotrap';
+
+      // Lead melody
       for (const note of track.melody) {
         if (note.step === idx) {
-          this.playLeadNote(
-            ctx,
-            dest,
-            now,
-            midiToFreq(note.midi),
-            Math.max(0.14, note.len * stepSec * 0.92),
-            note.vel ?? 1,
-            isPlay,
-          );
+          if (isEmoTrap) {
+            this.playEmoPluckNote(
+              ctx,
+              dest,
+              now,
+              midiToFreq(note.midi),
+              Math.max(0.18, note.len * stepSec),
+              note.vel ?? 1,
+              isPlay,
+            );
+          } else {
+            this.playLeadNote(
+              ctx,
+              dest,
+              now,
+              midiToFreq(note.midi),
+              Math.max(0.14, note.len * stepSec * 0.92),
+              note.vel ?? 1,
+              isPlay,
+            );
+          }
         }
       }
 
-      // Warm chords (played on bar/change + light offbeat bounce during play)
+      // Chords / atmospheric pads
       for (const chord of track.chords) {
         if (chord.step === idx) {
-          this.playChordStab(
-            ctx,
-            dest,
-            now,
-            chord.midis,
-            Math.max(0.24, chord.len * stepSec * (isPlay ? 0.55 : 0.85)),
-            isPlay,
-          );
+          if (isEmoTrap) {
+            this.playPadChord(
+              ctx,
+              dest,
+              now,
+              chord.midis,
+              Math.max(0.6, chord.len * stepSec * 0.98),
+              isPlay,
+            );
+          } else {
+            this.playChordStab(
+              ctx,
+              dest,
+              now,
+              chord.midis,
+              Math.max(0.24, chord.len * stepSec * (isPlay ? 0.55 : 0.85)),
+              isPlay,
+            );
+          }
         }
       }
 
-      // Bassline
+      // Bassline / 808 sub
       for (const bassNote of track.bass) {
         if (bassNote.step === idx) {
-          this.playBassNote(
-            ctx,
-            dest,
-            now,
-            midiToFreq(bassNote.midi),
-            Math.max(0.18, bassNote.len * stepSec * 0.92),
-            isPlay,
-          );
+          if (isEmoTrap) {
+            this.play808Bass(
+              ctx,
+              dest,
+              now,
+              midiToFreq(bassNote.midi),
+              Math.max(0.24, bassNote.len * stepSec),
+              isPlay,
+            );
+          } else {
+            this.playBassNote(
+              ctx,
+              dest,
+              now,
+              midiToFreq(bassNote.midi),
+              Math.max(0.18, bassNote.len * stepSec * 0.92),
+              isPlay,
+            );
+          }
         }
       }
 
-      // Drums: gentle shaker in menu; full energizing groove during runs!
-      if (isPlay) {
-        if (idx % 2 === 0 && (idx % 4 === 0)) {
+      // Drums
+      if (isEmoTrap) {
+        if (isPlay) {
+          // Punchy half-time trap bounce with double hi-hat rolls
+          const barStep = idx % 16;
+          if (barStep === 0 || barStep === 6 || barStep === 10) {
+            this.playKick(ctx, dest, now, barStep === 0 ? 0.46 : 0.36);
+          }
+          if (barStep === 4 || barStep === 12) {
+            this.playSnareClap(ctx, dest, now, 0.19);
+          }
+          this.playShaker(ctx, dest, now, barStep % 2 === 0 ? 0.055 : 0.036);
+          if (barStep === 7 || barStep === 14 || barStep === 15) {
+            // Crisp trap hi-hat roll
+            this.playShaker(ctx, dest, now + stepSec * 0.33, 0.045);
+            this.playShaker(ctx, dest, now + stepSec * 0.66, 0.038);
+          }
+        } else {
+          // Soft chilled menu pulse
+          if (idx % 8 === 4) {
+            this.playSnareClap(ctx, dest, now, 0.055);
+          }
+          if (idx % 2 === 0) {
+            this.playShaker(ctx, dest, now, 0.025);
+          }
+        }
+      } else if (isPlay) {
+        if (idx % 2 === 0 && idx % 4 === 0) {
           this.playKick(ctx, dest, now, idx % 8 === 0 ? 0.44 : 0.34);
         }
         if (idx % 8 === 2 || idx % 8 === 6) {
@@ -757,10 +1082,8 @@ class SoundEngine {
         if (idx % 2 === 1) {
           this.playShaker(ctx, dest, now, 0.065);
         }
-      } else {
-        if (idx % 4 === 2) {
-          this.playShaker(ctx, dest, now, 0.032);
-        }
+      } else if (idx % 4 === 2) {
+        this.playShaker(ctx, dest, now, 0.032);
       }
     }, track.stepMs);
   }
