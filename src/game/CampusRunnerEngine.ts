@@ -551,6 +551,9 @@ export class CampusRunnerEngine {
   private selectedOutfit: OutfitId = 'none';
   private skinPreviewOpen = false;
   private previewYaw = 0;
+  private previewPop = 0;
+  private previewPad!: THREE.Mesh;
+  private previewRing!: THREE.Mesh;
   private hearts = 3;
   private bestScore = 0;
   private elapsedSeconds = 0;
@@ -938,6 +941,31 @@ export class CampusRunnerEngine {
     this.freezeAuraRing.visible = false;
     this.scene.add(this.freezeAuraRing);
 
+    // Locker room turntable stage under the character's feet
+    this.previewPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.92, 0.98, 0.04, 36),
+      new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.35,
+        metalness: 0.45,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    this.previewPad.position.set(0, 0.02, 0);
+    this.previewPad.receiveShadow = true;
+    this.previewPad.visible = false;
+    this.scene.add(this.previewPad);
+
+    this.previewRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.032, 10, 48),
+      new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.9 }),
+    );
+    this.previewRing.rotation.x = Math.PI / 2;
+    this.previewRing.position.set(0, 0.045, 0);
+    this.previewRing.visible = false;
+    this.scene.add(this.previewRing);
+
     // Build Campus Chunks
     this.initCampusChunks();
 
@@ -1290,8 +1318,13 @@ export class CampusRunnerEngine {
   public setSkinPreviewOpen(open: boolean): void {
     this.skinPreviewOpen = open;
     this.previewYaw = 0;
+    this.previewPop = open ? 0.55 : 0;
+    if (this.previewPad) this.previewPad.visible = open;
+    if (this.previewRing) this.previewRing.visible = open;
+    if (this.lecturer) this.lecturer.root.visible = !open;
     if (!open) {
       this.player.root.rotation.y = 0;
+      this.player.root.scale.setScalar(1);
     }
   }
 
@@ -1371,6 +1404,10 @@ export class CampusRunnerEngine {
     this.player.root.position.copy(pos);
     this.player.root.rotation.copy(rot);
     this.scene.add(this.player.root);
+    if (this.skinPreviewOpen) {
+      this.previewPop = 1;
+      this.spawnBurst(0, 1.05, 0, 'green', 12);
+    }
   }
 
   public startGame(): void {
@@ -1378,6 +1415,10 @@ export class CampusRunnerEngine {
     this.endRace();
     soundEngine.unlock();
     this.skinPreviewOpen = false;
+    this.previewPop = 0;
+    if (this.previewPad) this.previewPad.visible = false;
+    if (this.previewRing) this.previewRing.visible = false;
+    this.player.root.scale.setScalar(1);
     this.resetRunState();
     this.lecturerCloseTimer = 3.5;
     this.lecturer.root.visible = true;
@@ -1392,6 +1433,11 @@ export class CampusRunnerEngine {
   public prepareRaceGrid(opponents: { id: string; name: string; skin: SkinId }[]): void {
     this.raceGridPreview = true;
     this.skinPreviewOpen = false;
+    this.previewPop = 0;
+    if (this.previewPad) this.previewPad.visible = false;
+    if (this.previewRing) this.previewRing.visible = false;
+    this.player.root.scale.setScalar(1);
+    if (this.lecturer) this.lecturer.root.visible = true;
     this.syncRemoteRunnerList(opponents);
     let idx = 0;
     const offsets = [-1.95, 1.95, -3.1];
@@ -1425,6 +1471,11 @@ export class CampusRunnerEngine {
     if (this.authLocked) return;
     soundEngine.unlock();
     this.skinPreviewOpen = false;
+    this.previewPop = 0;
+    if (this.previewPad) this.previewPad.visible = false;
+    if (this.previewRing) this.previewRing.visible = false;
+    this.player.root.scale.setScalar(1);
+    if (this.lecturer) this.lecturer.root.visible = true;
     this.raceGridPreview = false;
     this.raceActive = true;
     this.trackRng = createSeededRng(seed);
@@ -2505,12 +2556,14 @@ export class CampusRunnerEngine {
     this.updateParticles(dt);
 
     if (this.phase === 'start') {
-      // Lively idle warm-up pose on campus road (plus rival grid preview during race countdown!)
-      this.runCycle += dt * 4.5;
-      this.animateRunner(this.player, this.runCycle, 0, false, false);
-      this.animateRunner(this.lecturer, this.runCycle + 0.8, 0, false, true);
-
       if (this.raceGridPreview) {
+        this.runCycle += dt * 4.5;
+        this.animateRunner(this.player, this.runCycle, 0, false, false);
+        this.animateRunner(this.lecturer, this.runCycle + 0.8, 0, false, true);
+        this.lecturer.root.visible = true;
+        this.previewPad.visible = false;
+        this.previewRing.visible = false;
+        this.player.root.scale.setScalar(1);
         for (const remote of this.remoteRunners.values()) {
           remote.runCycle += dt * 4.8;
           this.animateRunner(remote.rig, remote.runCycle, 0, false, false);
@@ -2523,18 +2576,49 @@ export class CampusRunnerEngine {
       }
 
       if (this.skinPreviewOpen) {
-        // Front-on turntable display camera framed cleanly above the Locker drawer
+        // Confident standing pose facing the camera on a glowing turntable stage
+        this.animatePreviewStand(this.player, timeSec);
+        this.lecturer.root.visible = false;
+        this.previewPad.visible = true;
+        this.previewRing.visible = true;
+
+        const ringPulse = 1 + Math.sin(timeSec * 3.0) * 0.03;
+        this.previewRing.scale.set(ringPulse, ringPulse, 1);
+
+        if (this.previewPop > 0) {
+          this.previewPop = Math.max(0, this.previewPop - dt * 3.2);
+          const popScale = 1 + Math.sin(this.previewPop * Math.PI) * 0.075;
+          this.player.root.scale.setScalar(popScale);
+        } else {
+          this.player.root.scale.setScalar(1);
+        }
+
         this.player.root.rotation.y = THREE.MathUtils.damp(
           this.player.root.rotation.y,
           this.previewYaw,
           10,
           dt,
         );
-        _camTarget.set(0, 1.48, -3.7);
-        this.camera.position.lerp(_camTarget, 1 - Math.exp(-6 * dt));
-        _lookTarget.set(0, 0.72, 0);
+
+        const isPortrait = this.camera.aspect < 0.85;
+        if (isPortrait) {
+          _camTarget.set(0, 1.28, -5.05);
+          _lookTarget.set(0, 0.14, 0);
+        } else {
+          _camTarget.set(0, 1.32, -4.35);
+          _lookTarget.set(0, 0.42, 0);
+        }
+        this.camera.position.lerp(_camTarget, 1 - Math.exp(-7 * dt));
         this.camera.lookAt(_lookTarget);
       } else {
+        // Lively idle warm-up pose on campus road behind title logo
+        this.runCycle += dt * 4.5;
+        this.animateRunner(this.player, this.runCycle, 0, false, false);
+        this.animateRunner(this.lecturer, this.runCycle + 0.8, 0, false, true);
+        this.lecturer.root.visible = true;
+        this.previewPad.visible = false;
+        this.previewRing.visible = false;
+        this.player.root.scale.setScalar(1);
         this.player.root.rotation.y = THREE.MathUtils.damp(this.player.root.rotation.y, 0, 8, dt);
         // Gentle cinematic idle camera sway behind player & lecturer
         const swayX = Math.sin(timeSec * 0.55) * 1.4;
@@ -3300,6 +3384,24 @@ export class CampusRunnerEngine {
       }
     }
     this.pushHud(true);
+  }
+
+  private animatePreviewStand(rig: CharacterRig, timeSec: number): void {
+    const breath = Math.sin(timeSec * 2.3) * 0.014;
+    const sway = Math.sin(timeSec * 1.1) * 0.04;
+    rig.body.position.y = 0.88 + breath;
+    rig.body.rotation.x = 0;
+    rig.body.rotation.y = sway;
+    rig.head.rotation.x = -0.02 + Math.sin(timeSec * 1.7) * 0.02;
+    rig.head.rotation.y = Math.sin(timeSec * 0.85) * 0.075;
+
+    rig.leftLeg.rotation.x = 0.03;
+    rig.rightLeg.rotation.x = -0.03;
+    if (rig.leftKnee) rig.leftKnee.rotation.x = 0;
+    if (rig.rightKnee) rig.rightKnee.rotation.x = 0;
+
+    rig.leftArm.rotation.x = Math.sin(timeSec * 1.6) * 0.04;
+    rig.rightArm.rotation.x = -Math.sin(timeSec * 1.6) * 0.04;
   }
 
   private animateRunner(

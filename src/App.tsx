@@ -1245,7 +1245,7 @@ function CampusRunnerApp() {
         <main
           className={`fixed inset-0 z-30 flex flex-col items-center justify-between p-5 sm:p-8 ${
             skinsOpen
-              ? 'bg-gradient-to-b from-slate-950/60 via-transparent to-slate-950/90 pointer-events-none'
+              ? 'bg-gradient-to-b from-slate-950/45 via-transparent to-slate-950/88 pointer-events-none'
               : 'bg-gradient-to-b from-slate-950/70 via-slate-950/25 to-slate-950/85'
           }`}
         >
@@ -1551,7 +1551,7 @@ function CampusRunnerApp() {
             </div>
           ) : (
             <div
-              className="pointer-events-auto relative flex flex-1 w-full max-w-4xl flex-col items-center justify-end pb-2 touch-none cursor-grab active:cursor-grabbing"
+              className="pointer-events-auto relative flex flex-1 w-full max-w-4xl flex-col items-center justify-end pb-1.5 touch-none cursor-grab active:cursor-grabbing"
               aria-label="Interactive 3D character preview. Drag left or right to rotate 360 degrees."
               onPointerDown={(e) => {
                 previewDragRef.current.active = true;
@@ -1718,9 +1718,9 @@ function CampusRunnerApp() {
           ) : (
             <section
               aria-label="Characters and Outfits Locker"
-              className="pointer-events-auto w-full max-w-4xl rounded-2xl border border-white/15 bg-slate-950/95 p-4 sm:p-5 shadow-2xl"
+              className="pointer-events-auto w-full max-w-4xl rounded-2xl border border-white/15 bg-slate-950/94 p-3 sm:p-4 shadow-2xl"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
                 <div className="flex items-center gap-3">
                   <div>
                     <h2 className="font-display text-lg sm:text-xl font-extrabold text-white">
@@ -1801,7 +1801,7 @@ function CampusRunnerApp() {
               </div>
 
               {lockerTab === 'upgrades' ? (
-                <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 max-h-[38vh] overflow-y-auto pr-0.5">
+                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-h-[30vh] overflow-y-auto pr-0.5">
                   {([
                     {
                       kind: 'speed' as UpgradeKind,
@@ -1909,7 +1909,7 @@ function CampusRunnerApp() {
                 </div>
               ) : (
                 <div
-                  className={`mt-3.5 grid gap-2.5 max-h-[34vh] overflow-y-auto pr-0.5 ${
+                  className={`mt-2.5 grid gap-2 max-h-[26vh] sm:max-h-[28vh] overflow-y-auto pr-0.5 ${
                     lockerTab === 'character'
                       ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
                       : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
