@@ -3,7 +3,8 @@ export type MusicTrackId =
   | 'ode_to_joy'
   | 'campus_anthem'
   | 'midnight_drive'
-  | 'cloud_thoughts';
+  | 'cloud_thoughts'
+  | 'neon_switch';
 export type MusicMode = 'menu' | 'play';
 
 export interface MusicTrackMeta {
@@ -410,6 +411,59 @@ const CLOUD_THOUGHTS: MusicTrackData = {
   ],
 };
 
+// ---------- TRACK 6: "Neon Switch" (Original Bass-Boosted Dark Trap, F Minor, 146 BPM) ----------
+const NEON_SWITCH: MusicTrackData = {
+  id: 'neon_switch',
+  title: 'Neon Switch',
+  subtitle: 'Original Heavy Bass Beat',
+  style: 'emotrap',
+  bpm: 146,
+  stepMs: 205,
+  totalSteps: 64,
+  melody: [
+    { step: 0, midi: 65, len: 2, vel: 1.0 },
+    { step: 4, midi: 68, len: 2, vel: 0.92 },
+    { step: 6, midi: 72, len: 2, vel: 0.95 },
+    { step: 8, midi: 70, len: 3, vel: 0.9 },
+    { step: 12, midi: 68, len: 2, vel: 0.85 },
+    { step: 14, midi: 67, len: 2, vel: 0.88 },
+    { step: 16, midi: 65, len: 2, vel: 1.0 },
+    { step: 20, midi: 73, len: 2, vel: 0.96 },
+    { step: 22, midi: 72, len: 2, vel: 0.92 },
+    { step: 24, midi: 68, len: 3, vel: 0.88 },
+    { step: 28, midi: 67, len: 4, vel: 0.86 },
+    { step: 32, midi: 72, len: 2, vel: 1.0 },
+    { step: 34, midi: 73, len: 2, vel: 0.95 },
+    { step: 36, midi: 72, len: 2, vel: 0.92 },
+    { step: 40, midi: 68, len: 2, vel: 0.92 },
+    { step: 42, midi: 70, len: 2, vel: 0.9 },
+    { step: 44, midi: 68, len: 4, vel: 0.86 },
+    { step: 48, midi: 67, len: 2, vel: 0.95 },
+    { step: 50, midi: 68, len: 2, vel: 0.92 },
+    { step: 52, midi: 70, len: 2, vel: 0.95 },
+    { step: 56, midi: 72, len: 3, vel: 1.0 },
+    { step: 60, midi: 65, len: 4, vel: 0.94 },
+  ],
+  chords: [
+    { step: 0, midis: [41, 44, 48], len: 16 }, // Fm
+    { step: 16, midis: [37, 44, 49], len: 16 }, // Db
+    { step: 32, midis: [39, 43, 46], len: 16 }, // Eb
+    { step: 48, midis: [36, 40, 43], len: 16 }, // C
+  ],
+  bass: [
+    { step: 0, midi: 29, len: 4 }, { step: 6, midi: 29, len: 3 }, { step: 12, midi: 32, len: 3 },
+    { step: 16, midi: 37, len: 4 }, { step: 22, midi: 37, len: 3 }, { step: 28, midi: 36, len: 3 },
+    { step: 32, midi: 39, len: 4 }, { step: 38, midi: 39, len: 3 }, { step: 44, midi: 37, len: 3 },
+    { step: 48, midi: 36, len: 5 }, { step: 56, midi: 36, len: 3 }, { step: 61, midi: 29, len: 3 },
+  ],
+  lyrics: [
+    { step: 0, text: 'Heavy bass drop · Neon switch!' },
+    { step: 16, text: 'Weave through traffic, stay locked in!' },
+    { step: 32, text: 'Campus lights flashing as we fly!' },
+    { step: 48, text: 'Turn the volume up, hit top gear!' },
+  ],
+};
+
 export const MUSIC_TRACKS: MusicTrackMeta[] = [
   {
     id: WHEN_THE_SAINTS.id,
@@ -456,6 +510,15 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
     totalSteps: CLOUD_THOUGHTS.totalSteps,
     style: 'emotrap',
   },
+  {
+    id: NEON_SWITCH.id,
+    title: NEON_SWITCH.title,
+    subtitle: NEON_SWITCH.subtitle,
+    bpm: NEON_SWITCH.bpm,
+    stepMs: NEON_SWITCH.stepMs,
+    totalSteps: NEON_SWITCH.totalSteps,
+    style: 'emotrap',
+  },
 ];
 
 const TRACK_MAP: Record<MusicTrackId, MusicTrackData> = {
@@ -464,6 +527,7 @@ const TRACK_MAP: Record<MusicTrackId, MusicTrackData> = {
   campus_anthem: CAMPUS_ANTHEM,
   midnight_drive: MIDNIGHT_DRIVE,
   cloud_thoughts: CLOUD_THOUGHTS,
+  neon_switch: NEON_SWITCH,
 };
 
 function clamp01(value: number): number {
@@ -477,7 +541,8 @@ function isValidTrackId(raw: unknown): raw is MusicTrackId {
     raw === 'ode_to_joy' ||
     raw === 'campus_anthem' ||
     raw === 'midnight_drive' ||
-    raw === 'cloud_thoughts'
+    raw === 'cloud_thoughts' ||
+    raw === 'neon_switch'
   );
 }
 
@@ -518,6 +583,7 @@ export interface NowPlayingState {
   lyric: string;
   active: boolean;
   unlocked: boolean;
+  isCustom?: boolean;
 }
 
 class SoundEngine {
@@ -534,6 +600,12 @@ class SoundEngine {
   private musicMode: MusicMode = 'menu';
   private currentLyric = '';
   private nowPlayingListeners = new Set<(state: NowPlayingState) => void>();
+
+  // Private device-local audio/video soundtrack (never uploaded or stored)
+  private customAudioEl: HTMLAudioElement | null = null;
+  private customAudioUrl: string | null = null;
+  private customAudioName: string | null = null;
+  private customAudioActive = false;
 
   private ensureContext(allowWhenMuted = false): AudioContext | null {
     if (this.settings.muted && !allowWhenMuted) return null;
@@ -568,42 +640,80 @@ class SoundEngine {
   }
 
   private applyGainLevels(): void {
+    const modeMul = this.musicMode === 'menu' ? 0.34 : 0.48;
+    const customVol =
+      this.settings.muted || this.musicPaused || !this.musicActive
+        ? 0
+        : clamp01(this.settings.musicVolume * (this.musicMode === 'menu' ? 0.65 : 0.92));
+
+    if (this.customAudioEl) {
+      this.customAudioEl.volume = customVol;
+      if (
+        this.customAudioActive &&
+        this.musicActive &&
+        !this.musicPaused &&
+        !this.settings.muted &&
+        this.settings.musicVolume > 0.005
+      ) {
+        if (this.customAudioEl.paused) {
+          this.customAudioEl.play().catch(() => {});
+        }
+      } else if (!this.customAudioEl.paused) {
+        this.customAudioEl.pause();
+      }
+    }
+
     if (!this.ctx || !this.sfxGain || !this.musicGain) return;
     const now = this.ctx.currentTime;
     const targetSfx = this.settings.muted ? 0 : this.settings.sfxVolume;
-    const modeMul = this.musicMode === 'menu' ? 0.34 : 0.48;
     const targetMusic =
-      this.settings.muted || this.musicPaused || !this.musicActive
+      this.customAudioActive || this.settings.muted || this.musicPaused || !this.musicActive
         ? 0
         : this.settings.musicVolume * modeMul;
     this.sfxGain.gain.setTargetAtTime(targetSfx, now, 0.02);
     this.musicGain.gain.setTargetAtTime(targetMusic, now, 0.06);
   }
 
-  private emitNowPlaying(): void {
+  private buildNowPlaying(): NowPlayingState {
     const track = TRACK_MAP[this.settings.trackId];
-    const snapshot: NowPlayingState = {
+    if (this.customAudioActive && this.customAudioName) {
+      return {
+        trackId: track.id,
+        title: this.customAudioName,
+        mode: this.musicMode,
+        lyric: 'Custom audio (local device only)',
+        active:
+          this.musicActive &&
+          !this.musicPaused &&
+          !this.settings.muted &&
+          this.settings.musicVolume > 0.005,
+        unlocked: true,
+        isCustom: true,
+      };
+    }
+    return {
       trackId: track.id,
       title: track.title,
       mode: this.musicMode,
       lyric: this.currentLyric,
-      active: this.musicActive && !this.musicPaused && !this.settings.muted && this.settings.musicVolume > 0.005,
+      active:
+        this.musicActive &&
+        !this.musicPaused &&
+        !this.settings.muted &&
+        this.settings.musicVolume > 0.005,
       unlocked: Boolean(this.ctx && this.ctx.state === 'running'),
+      isCustom: false,
     };
+  }
+
+  private emitNowPlaying(): void {
+    const snapshot = this.buildNowPlaying();
     this.nowPlayingListeners.forEach((cb) => cb(snapshot));
   }
 
   public subscribeNowPlaying(cb: (state: NowPlayingState) => void): () => void {
     this.nowPlayingListeners.add(cb);
-    const track = TRACK_MAP[this.settings.trackId];
-    cb({
-      trackId: track.id,
-      title: track.title,
-      mode: this.musicMode,
-      lyric: this.currentLyric,
-      active: this.musicActive && !this.musicPaused && !this.settings.muted && this.settings.musicVolume > 0.005,
-      unlocked: Boolean(this.ctx && this.ctx.state === 'running'),
-    });
+    cb(this.buildNowPlaying());
     return () => {
       this.nowPlayingListeners.delete(cb);
     };
@@ -658,8 +768,66 @@ class SoundEngine {
     this.emitNowPlaying();
   }
 
+  public getCustomAudioName(): string | null {
+    return this.customAudioActive ? this.customAudioName : null;
+  }
+
+  public loadCustomAudio(file: File): boolean {
+    if (typeof window === 'undefined' || !file) return false;
+    try {
+      if (this.customAudioUrl) {
+        URL.revokeObjectURL(this.customAudioUrl);
+      }
+      const nextUrl = URL.createObjectURL(file);
+      const audioEl = this.customAudioEl ?? new Audio();
+      audioEl.loop = true;
+      audioEl.preload = 'auto';
+      audioEl.src = nextUrl;
+      audioEl.setAttribute('playsinline', '');
+      this.customAudioEl = audioEl;
+      this.customAudioUrl = nextUrl;
+      this.customAudioName = file.name.replace(/\.[^/.]+$/, '').slice(0, 48) || 'Custom Audio';
+      this.customAudioActive = true;
+      this.musicActive = true;
+      this.musicPaused = false;
+      if (this.musicTimer !== null) {
+        window.clearInterval(this.musicTimer);
+        this.musicTimer = null;
+      }
+      this.ensureContext(true);
+      this.applyGainLevels();
+      this.emitNowPlaying();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public clearCustomAudio(): void {
+    this.customAudioActive = false;
+    if (this.customAudioEl) {
+      this.customAudioEl.pause();
+      this.customAudioEl.removeAttribute('src');
+      this.customAudioEl.load();
+    }
+    if (this.customAudioUrl) {
+      URL.revokeObjectURL(this.customAudioUrl);
+      this.customAudioUrl = null;
+    }
+    this.customAudioName = null;
+    if (this.musicActive && this.musicTimer === null) {
+      this.restartMusicScheduler();
+    }
+    this.applyGainLevels();
+    this.emitNowPlaying();
+  }
+
   public setTrack(trackId: MusicTrackId): void {
     if (!isValidTrackId(trackId)) return;
+    if (this.customAudioActive) {
+      this.customAudioActive = false;
+      this.customAudioEl?.pause();
+    }
     this.settings = { ...this.settings, trackId };
     saveAudioSettings(this.settings);
     this.musicStep = 0;
@@ -667,6 +835,7 @@ class SoundEngine {
     if (this.musicActive) {
       this.restartMusicScheduler();
     }
+    this.applyGainLevels();
     this.emitNowPlaying();
   }
 
@@ -1095,6 +1264,15 @@ class SoundEngine {
     this.musicPaused = false;
     this.ensureContext(true);
     this.applyGainLevels();
+    if (this.customAudioActive) {
+      if (this.musicTimer !== null) {
+        window.clearInterval(this.musicTimer);
+        this.musicTimer = null;
+      }
+      this.applyGainLevels();
+      this.emitNowPlaying();
+      return;
+    }
     if (!this.currentLyric) {
       this.currentLyric = TRACK_MAP[this.settings.trackId].lyrics[0]?.text ?? '';
     }

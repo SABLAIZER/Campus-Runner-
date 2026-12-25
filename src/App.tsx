@@ -542,6 +542,19 @@ function CampusRunnerApp() {
     soundEngine.playUiClick();
   };
 
+  const handleCustomFileSelect = (file: File) => {
+    soundEngine.unlock();
+    soundEngine.loadCustomAudio(file);
+    soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    setAudioSettings(soundEngine.getSettings());
+  };
+
+  const handleClearCustomAudio = () => {
+    soundEngine.clearCustomAudio();
+    setAudioSettings(soundEngine.getSettings());
+    soundEngine.playUiClick();
+  };
+
   const handleTogglePause = () => {
     soundEngine.playUiClick();
     engineRef.current?.togglePause();
@@ -2251,6 +2264,9 @@ function CampusRunnerApp() {
           onClose={handleCloseAudioModal}
           onRestart={hud.phase === 'playing' && hud.paused ? handlePlay : undefined}
           onHome={hud.phase === 'playing' && hud.paused ? handleHome : undefined}
+          customAudioName={nowPlaying.isCustom ? nowPlaying.title : null}
+          onCustomFileSelect={handleCustomFileSelect}
+          onClearCustomAudio={handleClearCustomAudio}
         />
       )}
 

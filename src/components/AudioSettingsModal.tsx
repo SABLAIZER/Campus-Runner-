@@ -1,4 +1,5 @@
-import { Home, Music, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
+import { useRef } from 'react';
+import { Home, Music, Play, RotateCcw, Trash2, Upload, Volume2, VolumeX, X } from 'lucide-react';
 import { AudioSettings, MUSIC_TRACKS, MusicTrackId } from '../game/audio';
 
 interface AudioSettingsModalProps {
@@ -13,6 +14,9 @@ interface AudioSettingsModalProps {
   onClose: () => void;
   onRestart?: () => void;
   onHome?: () => void;
+  customAudioName?: string | null;
+  onCustomFileSelect?: (file: File) => void;
+  onClearCustomAudio?: () => void;
 }
 
 export function AudioSettingsModal({
@@ -27,7 +31,11 @@ export function AudioSettingsModal({
   onClose,
   onRestart,
   onHome,
+  customAudioName,
+  onCustomFileSelect,
+  onClearCustomAudio,
 }: AudioSettingsModalProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sfxPercent = Math.round(audio.sfxVolume * 100);
   const musicPercent = Math.round(audio.musicVolume * 100);
   const effectiveSfx = audio.muted ? 0 : sfxPercent;
@@ -73,7 +81,7 @@ export function AudioSettingsModal({
           </div>
           <div className="space-y-1.5">
             {MUSIC_TRACKS.map((track) => {
-              const selected = audio.trackId === track.id;
+              const selected = !customAudioName && audio.trackId === track.id;
               return (
                 <button
                   key={track.id}
@@ -106,6 +114,70 @@ export function AudioSettingsModal({
               );
             })}
           </div>
+
+          {/* Private Local Audio / Video File Picker */}
+          {onCustomFileSelect && (
+            <div className="mt-2.5 rounded-xl border border-dashed border-cyan-400/35 bg-cyan-950/20 p-3">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="audio/*,video/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    onCustomFileSelect(file);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              {customAudioName ? (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-cyan-200">
+                      {customAudioName}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Playing locally from your device
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                    >
+                      Change
+                    </button>
+                    {onClearCustomAudio && (
+                      <button
+                        type="button"
+                        onClick={onClearCustomAudio}
+                        aria-label="Remove custom audio"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-slate-900 text-slate-300 hover:text-rose-300 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-500/15 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 transition-colors cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  Play Your Own Audio / Video Sound
+                </button>
+              )}
+              {!customAudioName && (
+                <p className="mt-1.5 text-center text-[10px] text-slate-400">
+                  Plays privately on your device only — never uploaded
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Audio Volume Sliders */}
