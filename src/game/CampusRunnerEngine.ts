@@ -40,6 +40,12 @@ import {
   createHallSignTexture,
   TextureBundle,
 } from './textures';
+import {
+  createSeededRng,
+  RacePowerUpKind,
+  RemoteRunnerUpdate,
+  RunnerTelemetryPayload,
+} from './raceTypes';
 
 export type GamePhase = 'start' | 'playing' | 'gameover';
 
@@ -164,6 +170,87 @@ interface ShockwaveWave {
   followPlayerY: boolean;
   riseSpeed: number;
   trackX: boolean;
+}
+
+interface RemoteRunnerEntity {
+  id: string;
+  name: string;
+  skin: SkinId;
+  rig: CharacterRig;
+  labelSprite: THREE.Sprite;
+  labelTex: THREE.CanvasTexture;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  currentX: number;
+  currentY: number;
+  currentZ: number;
+  sliding: boolean;
+  distance: number;
+  hearts: number;
+  alive: boolean;
+  powerUp: RacePowerUpKind;
+  lastPowerUpSeq: number;
+  lastHitSeq: number;
+  runCycle: number;
+  baseOpacityMaterials: { mat: THREE.Material; baseOpacity: number; baseTransparent: boolean }[];
+}
+
+function createRunnerNameTag(name: string, accentHex = '#38bdf8'): {
+  sprite: THREE.Sprite;
+  texture: THREE.CanvasTexture;
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const label = name.trim().slice(0, 18) || 'Runner';
+    ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
+    const textW = Math.min(212, Math.max(88, ctx.measureText(label).width + 36));
+    const x = (canvas.width - textW) / 2;
+    const y = 10;
+    const h = 44;
+    const r = 12;
+
+    // Rounded dark pill
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + textW - r, y);
+    ctx.quadraticCurveTo(x + textW, y, x + textW, y + r);
+    ctx.lineTo(x + textW, y + h - r);
+    ctx.quadraticCurveTo(x + textW, y + h, x + textW - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = accentHex;
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, canvas.width / 2, y + h / 2 + 1, textW - 22);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(2.05, 0.52, 1);
+  sprite.position.set(0, 2.38, 0);
+  sprite.renderOrder = 10;
+  return { sprite, texture };
 }
 
 const LANE_X = [-2.6, 0, 2.6] as const;
@@ -470,6 +557,18 @@ export class CampusRunnerEngine {
   private hitStopTimer = 0;
   private dayCycleTime = 0;
   private timeOfDayLabel = 'Golden Hour';
+
+  // Multiplayer Race Mode
+  private trackRng: () => number = Math.random;
+  private raceActive = false;
+  private raceGridPreview = false;
+  private raceDistance = 0;
+  private racePowerUpSeq = 0;
+  private raceHitSeq = 0;
+  private raceLastEmitTime = 0;
+  private raceOnState?: (state: RunnerTelemetryPayload) => void;
+  private raceOnEliminated?: (score: number, coins: number, distance: number) => void;
+  private remoteRunners: Map<string, RemoteRunnerEntity> = new Map();
 
   // HUD throttling
   private bannerTimer = 0;
@@ -1181,6 +1280,7 @@ export class CampusRunnerEngine {
 
   public startGame(): void {
     if (this.authLocked) return;
+    this.endRace();
     soundEngine.unlock();
     this.skinPreviewOpen = false;
     this.resetRunState();
@@ -1194,7 +1294,208 @@ export class CampusRunnerEngine {
     this.pushHud(true);
   }
 
+  public prepareRaceGrid(opponents: { id: string; name: string; skin: SkinId }[]): void {
+    this.raceGridPreview = true;
+    this.skinPreviewOpen = false;
+    this.syncRemoteRunnerList(opponents);
+    let idx = 0;
+    const offsets = [-1.95, 1.95, -3.1];
+    for (const remote of this.remoteRunners.values()) {
+      const slotX = offsets[idx % offsets.length];
+      idx++;
+      remote.targetX = slotX;
+      remote.currentX = slotX;
+      remote.targetY = 0;
+      remote.currentY = 0;
+      remote.targetZ = -0.35;
+      remote.currentZ = -0.35;
+      remote.alive = true;
+      remote.hearts = 3;
+      remote.distance = 0;
+      remote.rig.root.visible = true;
+      remote.rig.root.position.set(slotX, 0, -0.35);
+    }
+    this.lecturer.root.visible = true;
+    this.lecturer.root.position.set(0, 0, 3.2);
+  }
+
+  public startRace(
+    seed: number,
+    opponents: { id: string; name: string; skin: SkinId }[],
+    callbacks: {
+      onState: (state: RunnerTelemetryPayload) => void;
+      onEliminated: (score: number, coins: number, distance: number) => void;
+    },
+  ): void {
+    if (this.authLocked) return;
+    soundEngine.unlock();
+    this.skinPreviewOpen = false;
+    this.raceGridPreview = false;
+    this.raceActive = true;
+    this.trackRng = createSeededRng(seed);
+    this.raceDistance = 0;
+    this.racePowerUpSeq = 0;
+    this.raceHitSeq = 0;
+    this.raceLastEmitTime = 0;
+    this.raceOnState = callbacks.onState;
+    this.raceOnEliminated = callbacks.onEliminated;
+
+    this.resetRunState();
+    this.syncRemoteRunnerList(opponents);
+    let idx = 0;
+    const offsets = [-1.75, 1.75, -2.85];
+    for (const remote of this.remoteRunners.values()) {
+      const slotX = offsets[idx % offsets.length];
+      idx++;
+      remote.targetX = slotX;
+      remote.currentX = slotX;
+      remote.targetY = 0;
+      remote.currentY = 0;
+      remote.targetZ = 0;
+      remote.currentZ = 0;
+      remote.alive = true;
+      remote.hearts = 3;
+      remote.distance = 0;
+      remote.lastPowerUpSeq = 0;
+      remote.lastHitSeq = 0;
+      remote.rig.root.visible = true;
+      remote.rig.root.position.set(slotX, 0, 0);
+    }
+
+    this.lecturerCloseTimer = 4.2;
+    this.lecturer.root.visible = true;
+    this.lecturer.root.position.set(0, 0, 3.1);
+    this.paused = false;
+    this.phase = 'playing';
+    soundEngine.startMusic();
+    this.triggerBanner('RACE STARTED! OUTRUN EVERYONE!');
+    this.pushHud(true);
+  }
+
+  public updateRemoteRunner(update: RemoteRunnerUpdate): void {
+    const remote = this.remoteRunners.get(update.id);
+    if (!remote) return;
+    remote.targetX = update.x;
+    remote.targetY = update.y;
+    remote.sliding = update.sliding;
+    remote.distance = update.distance;
+    remote.hearts = update.hearts;
+    remote.alive = update.alive;
+    remote.powerUp = update.powerUp;
+
+    // Trigger remote activation shockwave burst when a rival uses a power-up!
+    if (update.powerUpSeq > remote.lastPowerUpSeq) {
+      remote.lastPowerUpSeq = update.powerUpSeq;
+      if (update.powerUp) {
+        this.spawnShockwaveAt(update.powerUp, remote.currentX, remote.currentY, remote.currentZ, 0.72);
+      }
+    }
+    if (update.hitSeq > remote.lastHitSeq) {
+      remote.lastHitSeq = update.hitSeq;
+      this.spawnBurst(remote.currentX, remote.currentY + 0.9, remote.currentZ, 'red', 9);
+      this.lecturerCloseTimer = Math.max(this.lecturerCloseTimer, 2.0);
+    }
+  }
+
+  public removeRemoteRunner(id: string): void {
+    const remote = this.remoteRunners.get(id);
+    if (!remote) return;
+    this.scene.remove(remote.rig.root);
+    disposeObject3D(remote.rig.root);
+    remote.labelTex.dispose();
+    (remote.labelSprite.material as THREE.SpriteMaterial).dispose();
+    this.remoteRunners.delete(id);
+  }
+
+  public endRace(): void {
+    this.raceActive = false;
+    this.raceGridPreview = false;
+    this.trackRng = Math.random;
+    this.raceOnState = undefined;
+    this.raceOnEliminated = undefined;
+    this.clearRemoteRunners();
+  }
+
+  private clearRemoteRunners(): void {
+    for (const remote of this.remoteRunners.values()) {
+      this.scene.remove(remote.rig.root);
+      disposeObject3D(remote.rig.root);
+      remote.labelTex.dispose();
+      (remote.labelSprite.material as THREE.SpriteMaterial).dispose();
+    }
+    this.remoteRunners.clear();
+  }
+
+  private syncRemoteRunnerList(opponents: { id: string; name: string; skin: SkinId }[]): void {
+    const wanted = new Set(opponents.map((o) => o.id));
+    for (const existingId of Array.from(this.remoteRunners.keys())) {
+      if (!wanted.has(existingId)) {
+        this.removeRemoteRunner(existingId);
+      }
+    }
+    const accentColors = ['#38bdf8', '#fbbf24', '#fb7185', '#a78bfa'];
+    opponents.forEach((opp, idx) => {
+      const existing = this.remoteRunners.get(opp.id);
+      if (existing) {
+        if (existing.name !== opp.name || existing.skin !== opp.skin) {
+          this.removeRemoteRunner(opp.id);
+        } else {
+          return;
+        }
+      }
+      const rig = createPlayerRig(this.textures, opp.skin);
+      const { sprite, texture } = createRunnerNameTag(
+        opp.name,
+        accentColors[idx % accentColors.length],
+      );
+      rig.root.add(sprite);
+
+      const baseOpacityMaterials: RemoteRunnerEntity['baseOpacityMaterials'] = [];
+      rig.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            baseOpacityMaterials.push({
+              mat: m,
+              baseOpacity: m.opacity,
+              baseTransparent: m.transparent,
+            });
+          }
+        }
+      });
+
+      this.scene.add(rig.root);
+      this.remoteRunners.set(opp.id, {
+        id: opp.id,
+        name: opp.name,
+        skin: opp.skin,
+        rig,
+        labelSprite: sprite,
+        labelTex: texture,
+        targetX: 0,
+        targetY: 0,
+        targetZ: 0,
+        currentX: 0,
+        currentY: 0,
+        currentZ: 0,
+        sliding: false,
+        distance: 0,
+        hearts: 3,
+        alive: true,
+        powerUp: null,
+        lastPowerUpSeq: 0,
+        lastHitSeq: 0,
+        runCycle: Math.random() * Math.PI * 2,
+        baseOpacityMaterials,
+      });
+    });
+  }
+
   public setPaused(paused: boolean): void {
+    if (this.raceActive) {
+      this.paused = false;
+      return;
+    }
     if (this.phase !== 'playing') {
       this.paused = false;
       return;
@@ -1205,12 +1506,13 @@ export class CampusRunnerEngine {
   }
 
   public togglePause(): void {
-    if (this.phase !== 'playing') return;
+    if (this.raceActive || this.phase !== 'playing') return;
     this.setPaused(!this.paused);
   }
 
   public goHome(): void {
     this.paused = false;
+    this.endRace();
     soundEngine.stopMusic();
     this.resetRunState();
     this.phase = 'start';
@@ -1437,6 +1739,7 @@ export class CampusRunnerEngine {
       }
       this.shakeTimer = 0.22;
       this.lecturerCloseTimer = 0;
+      this.racePowerUpSeq += 1;
       this.spawnPowerUpActivationEffect('speed');
     } else if (kind === 'magnet') {
       if (this.activeMagnet) {
@@ -1455,6 +1758,7 @@ export class CampusRunnerEngine {
         this.triggerToast('COIN MAGNET!', 'gold');
         this.triggerBanner('COIN MAGNET ACTIVE!');
       }
+      this.racePowerUpSeq += 1;
       this.spawnPowerUpActivationEffect('magnet');
     } else {
       if (this.activeFreeze) {
@@ -1473,6 +1777,7 @@ export class CampusRunnerEngine {
         this.triggerToast('TIME FREEZE!', 'blue');
         this.triggerBanner('TIME FREEZE! WORLD SLOWED!');
       }
+      this.racePowerUpSeq += 1;
       this.spawnPowerUpActivationEffect('freeze');
     }
 
@@ -1566,14 +1871,15 @@ export class CampusRunnerEngine {
   // ---------- SPAWNING ----------
 
   private spawnWave(z: number): void {
+    const rng = this.trackRng;
     const lanes = [0, 1, 2];
-    // Shuffle lanes
+    // Shuffle lanes deterministically when racing
     for (let i = lanes.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(rng() * (i + 1));
       [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
     }
 
-    const patternRoll = Math.random();
+    const patternRoll = rng();
     const types: ObstacleKind[] = ['trotro', 'wooden_barrier', 'pothole', 'low_barrier'];
 
     // Keep the opening warmup seconds friendly so players never lose on the spot
@@ -1582,8 +1888,8 @@ export class CampusRunnerEngine {
       const obsLane = lanes[0];
       const kind =
         this.elapsedSeconds < 6
-          ? types[Math.floor(Math.random() * 3) + 1] // no Trotro in first 6 seconds
-          : types[Math.floor(Math.random() * types.length)];
+          ? types[Math.floor(rng() * 3) + 1] // no Trotro in first 6 seconds
+          : types[Math.floor(rng() * types.length)];
       this.createObstacle(kind, obsLane, z);
 
       const coinLane = lanes[1];
@@ -1593,8 +1899,8 @@ export class CampusRunnerEngine {
       this.maybeSpawnSpecialCollectible(lanes[2], z);
     } else if (patternRoll < 0.68) {
       // Two obstacles leaving 1 guaranteed safe / contrasting lane
-      const kind1 = types[Math.floor(Math.random() * types.length)];
-      let kind2 = types[Math.floor(Math.random() * types.length)];
+      const kind1 = types[Math.floor(rng() * types.length)];
+      let kind2 = types[Math.floor(rng() * types.length)];
       // Never spawn 2 Trotros at once with a 3rd blocked; keep at most 1-2 Trotros max
       if (kind1 === 'trotro' && kind2 === 'trotro' && this.lastTrotroCount > 0) {
         kind2 = 'wooden_barrier';
@@ -1616,7 +1922,7 @@ export class CampusRunnerEngine {
       // Three-lane hurdle challenge (no Trotro here so player can jump/slide any lane!)
       const hurdleKinds: ObstacleKind[] = ['wooden_barrier', 'pothole', 'low_barrier'];
       for (let i = 0; i < 3; i++) {
-        const hk = hurdleKinds[Math.floor(Math.random() * hurdleKinds.length)];
+        const hk = hurdleKinds[Math.floor(rng() * hurdleKinds.length)];
         this.createObstacle(hk, i, z);
         if (hk === 'low_barrier') {
           this.spawnLowCoinLine(i, z);
@@ -1636,7 +1942,7 @@ export class CampusRunnerEngine {
       case 'trotro': {
         mesh = createTrotroObstacle(this.textures);
         const alreadyMovingNearby = this.obstacles.some((o) => o.moving && o.z < -45);
-        if (this.elapsedSeconds >= 10 && !alreadyMovingNearby && Math.random() < 0.55) {
+        if (this.elapsedSeconds >= 10 && !alreadyMovingNearby && this.trackRng() < 0.55) {
           moving = true;
           extraSpeed = MOVING_TROTRO_EXTRA_SPEED;
           const headlightMat = mesh.userData.headlightMat as THREE.MeshStandardMaterial | undefined;
@@ -1694,9 +2000,10 @@ export class CampusRunnerEngine {
     const needHeart = this.hearts < 3;
     const waterChance = needHeart ? 0.22 : 0.07;
 
+    const rng = this.trackRng;
     // 1. Rare Mystery Gift Box surprise (with bonus chance for Legendary characters/outfits)
     const giftDue = this.wavesSinceGift >= GIFT_MIN_WAVES && this.timeSinceGift >= GIFT_MIN_SECONDS;
-    if (giftDue && Math.random() < 0.28 + giftLuck) {
+    if (giftDue && rng() < 0.28 + giftLuck) {
       this.addCollectible('gift_box', lane, 1.15, z);
       this.wavesSinceGift = 0;
       this.timeSinceGift = 0;
@@ -1706,8 +2013,8 @@ export class CampusRunnerEngine {
     // 2. Spaced-out power-ups so players don't collect 5 in a row
     const powerUpDue =
       this.wavesSincePowerUp >= POWERUP_MIN_WAVES && this.timeSincePowerUp >= POWERUP_MIN_SECONDS;
-    if (powerUpDue && Math.random() < 0.26) {
-      const r = Math.random();
+    if (powerUpDue && rng() < 0.26) {
+      const r = rng();
       let kind: CollectibleKind;
       if (this.speedLevel >= 2) {
         kind = r < 0.34 ? 'energy_drink' : r < 0.66 ? 'coin_magnet' : 'time_freeze';
@@ -1717,10 +2024,10 @@ export class CampusRunnerEngine {
       this.addCollectible(kind, lane, 1.15, z);
       this.wavesSincePowerUp = 0;
       this.timeSincePowerUp = 0;
-    } else if (this.wavesSinceWater >= 6 && Math.random() < waterChance) {
+    } else if (this.wavesSinceWater >= 6 && rng() < waterChance) {
       this.addCollectible('pure_water', lane, 1.05, z);
       this.wavesSinceWater = 0;
-    } else if (Math.random() < 0.22) {
+    } else if (rng() < 0.22) {
       this.addCollectible('past_questions', lane, 1.1, z);
     }
   }
@@ -1986,6 +2293,46 @@ export class CampusRunnerEngine {
     }
   }
 
+  private spawnShockwaveAt(
+    kind: PowerUpKind,
+    x: number,
+    y: number,
+    z: number,
+    scaleMult = 1,
+  ): void {
+    const primaryHex =
+      kind === 'speed' ? 0x22d3ee : kind === 'magnet' ? 0xfbbf24 : 0x38bdf8;
+    const mat = new THREE.MeshBasicMaterial({
+      color: primaryHex,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.shockwaveRingGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, y * 0.15 + 0.09, z);
+    mesh.scale.setScalar(0.4 * scaleMult);
+    this.scene.add(mesh);
+    this.shockwaves.push({
+      mesh,
+      mat,
+      age: 0,
+      delay: 0,
+      duration: 0.55,
+      startScale: 0.4 * scaleMult,
+      endScale: 4.1 * scaleMult,
+      startOpacity: 0.78,
+      yOffset: 0.09,
+      followPlayerY: false,
+      riseSpeed: 0,
+      trackX: false,
+    });
+    const burstColor = kind === 'magnet' ? 'gold' : 'blue';
+    this.spawnBurst(x, y + 0.9, z, burstColor, 10);
+  }
+
   private triggerBanner(text: string): void {
     this.eventBanner = text;
     this.bannerTimer = 2.2;
@@ -2046,10 +2393,22 @@ export class CampusRunnerEngine {
     this.updateParticles(dt);
 
     if (this.phase === 'start') {
-      // Lively idle warm-up pose on campus road
+      // Lively idle warm-up pose on campus road (plus rival grid preview during race countdown!)
       this.runCycle += dt * 4.5;
       this.animateRunner(this.player, this.runCycle, 0, false, false);
       this.animateRunner(this.lecturer, this.runCycle + 0.8, 0, false, true);
+
+      if (this.raceGridPreview) {
+        for (const remote of this.remoteRunners.values()) {
+          remote.runCycle += dt * 4.8;
+          this.animateRunner(remote.rig, remote.runCycle, 0, false, false);
+        }
+        _camTarget.set(0, 3.6, 7.6);
+        this.camera.position.lerp(_camTarget, 1 - Math.exp(-5 * dt));
+        _lookTarget.set(0, 1.3, -4);
+        this.camera.lookAt(_lookTarget);
+        return;
+      }
 
       if (this.skinPreviewOpen) {
         // Front-3/4 wardrobe preview camera so player sees outfit & accessories clearly
@@ -2312,6 +2671,62 @@ export class CampusRunnerEngine {
 
     // Move Campus Chunks toward camera (+Z) and recycle
     const moveZ = effectiveSpeed * dt;
+    if (this.raceActive) {
+      this.raceDistance += moveZ;
+      // Interpolate remote runners relative to our progress along the shared track!
+      for (const remote of this.remoteRunners.values()) {
+        remote.rig.root.visible = remote.alive;
+        if (!remote.alive) continue;
+        // Positive diff means rival is ahead (further down -Z road)
+        const distDiff = remote.distance - this.raceDistance;
+        remote.targetZ = THREE.MathUtils.clamp(-distDiff, -48, 12);
+        remote.currentX = THREE.MathUtils.damp(remote.currentX, remote.targetX, 12, dt);
+        remote.currentY = THREE.MathUtils.damp(remote.currentY, remote.targetY, 14, dt);
+        remote.currentZ = THREE.MathUtils.damp(remote.currentZ, remote.targetZ, 9, dt);
+        remote.rig.root.position.set(remote.currentX, remote.currentY, remote.currentZ);
+        remote.rig.shadow.position.y = 0.025 - remote.currentY;
+        remote.rig.shadow.scale.setScalar(Math.max(0.45, 1 - remote.currentY * 0.18));
+        remote.runCycle += dt * (effectiveSpeed * 0.78);
+        this.animateRunner(remote.rig, remote.runCycle, remote.currentY, remote.sliding, false);
+
+        // Fade rivals slightly when close/overlapping so they never block your lane view!
+        const dx = remote.currentX - this.playerX;
+        const dz = remote.currentZ;
+        const distSq = dx * dx + dz * dz;
+        const ghostFactor = distSq < 2.2 * 2.2 ? 0.48 : 0.88;
+        for (const item of remote.baseOpacityMaterials) {
+          item.mat.transparent = true;
+          item.mat.opacity = item.baseOpacity * ghostFactor;
+        }
+      }
+
+      // Emit local state to race room (~20Hz)
+      const nowMs = performance.now();
+      if (nowMs - this.raceLastEmitTime >= 50) {
+        this.raceLastEmitTime = nowMs;
+        const activePower: RacePowerUpKind = isSpeedBoost
+          ? 'speed'
+          : isFreeze
+            ? 'freeze'
+            : isMagnet
+              ? 'magnet'
+              : null;
+        this.raceOnState?.({
+          x: this.playerX,
+          y: this.playerY,
+          sliding: isSliding,
+          distance: this.raceDistance,
+          score: this.score,
+          coins: this.coins,
+          hearts: this.hearts,
+          alive: true,
+          powerUp: activePower,
+          powerUpSeq: this.racePowerUpSeq,
+          hitSeq: this.raceHitSeq,
+        });
+      }
+    }
+
     let minZ = Infinity;
     for (const chunk of this.chunks) {
       chunk.z += moveZ;
@@ -2373,12 +2788,12 @@ export class CampusRunnerEngine {
       chunk.rightSign.visible = true;
     }
 
-    // Spawn ahead
+    // Spawn ahead (seeded deterministically in Race Mode so everyone runs the same track!)
     this.nextSpawnZ += moveZ;
     while (this.nextSpawnZ > -105) {
       this.spawnWave(this.nextSpawnZ);
       const waveSpacing = Math.max(13.8, 17.6 - (this.speedLevel - 1) * 0.55);
-      this.nextSpawnZ -= waveSpacing + Math.random() * 3.8;
+      this.nextSpawnZ -= waveSpacing + this.trackRng() * 3.8;
     }
 
     // Update & check Obstacles
@@ -2560,6 +2975,7 @@ export class CampusRunnerEngine {
 
   private handleObstacleHit(): void {
     this.hearts = Math.max(0, this.hearts - 1);
+    this.raceHitSeq += 1;
     this.shakeTimer = 0.38;
     this.hitStopTimer = 0.055;
     this.coinCombo = 0;
@@ -2584,6 +3000,9 @@ export class CampusRunnerEngine {
         } catch {
           // ignore storage quota errors
         }
+      }
+      if (this.raceActive) {
+        this.raceOnEliminated?.(this.score, this.coins, this.raceDistance);
       }
       this.onRunFinishedCallback?.({
         bestScore: this.bestScore,
@@ -3189,6 +3608,7 @@ export class CampusRunnerEngine {
       mat.dispose();
     }
     this.defaultSignMaterials = [];
+    this.clearRemoteRunners();
     for (const sw of this.shockwaves) {
       sw.mat.dispose();
     }

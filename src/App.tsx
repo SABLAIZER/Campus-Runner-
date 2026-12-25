@@ -3,6 +3,8 @@ import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
   Check,
   Coins,
+  Crown,
+  Flag,
   Gift,
   Heart,
   Home,
@@ -30,6 +32,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoginPage } from './components/LoginPage';
 import { MissionsModal } from './components/MissionsModal';
+import { RaceLobbyModal } from './components/RaceLobbyModal';
 import { ScoreCardModal } from './components/ScoreCardModal';
 import { auth } from './firebase';
 import { AudioSettings, soundEngine } from './game/audio';
@@ -39,6 +42,8 @@ import {
   PowerUpKind,
   RunFinishedSummary,
 } from './game/CampusRunnerEngine';
+import { RaceClient } from './game/raceClient';
+import type { RaceRoomSnapshot } from './game/raceTypes';
 import { publishLeaderboardScore } from './game/leaderboard';
 import {
   loadOrCreatePlayerProfile,
@@ -117,6 +122,29 @@ function CampusRunnerApp() {
   const [contextLost, setContextLost] = useState(false);
   const [activeToast, setActiveToast] = useState<HudSnapshot['pickupToast']>(null);
 
+  // Multiplayer Race State
+  const raceClientRef = useRef<RaceClient | null>(null);
+  const raceRoomRef = useRef<RaceRoomSnapshot | null>(null);
+  const racePlayerIdRef = useRef<string | null>(null);
+  const prevRaceStatusRef = useRef<RaceRoomSnapshot['status'] | null>(null);
+  const [raceOpen, setRaceOpen] = useState(false);
+  const [raceJoinCode] = useState(() => {
+    try {
+      const code = new URLSearchParams(window.location.search).get('race') ?? '';
+      return code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    } catch {
+      return '';
+    }
+  });
+  const [raceRoom, setRaceRoom] = useState<RaceRoomSnapshot | null>(null);
+  const [racePlayerId, setRacePlayerId] = useState<string | null>(null);
+  const [raceConnecting, setRaceConnecting] = useState(false);
+  const [raceError, setRaceError] = useState<string | null>(null);
+  const [raceCountdownSec, setRaceCountdownSec] = useState<number | null>(null);
+  const [raceLiveMap, setRaceLiveMap] = useState<
+    Record<string, { score: number; distance: number; hearts: number; alive: boolean }>
+  >({});
+
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isGuest, setIsGuest] = useState(false);
@@ -190,8 +218,107 @@ function CampusRunnerApp() {
     return () => {
       engine.dispose();
       engineRef.current = null;
+      raceClientRef.current?.disconnect();
+      raceClientRef.current = null;
     };
   }, []);
+
+  // Initialize WebSocket RaceClient once
+  useEffect(() => {
+    const client = new RaceClient({
+      onWelcome: (pid) => {
+        racePlayerIdRef.current = pid;
+        setRacePlayerId(pid);
+      },
+      onRoomState: (room) => {
+        const prevStatus = prevRaceStatusRef.current;
+        prevRaceStatusRef.current = room.status;
+        raceRoomRef.current = room;
+        setRaceRoom(room);
+        setRaceError(null);
+        setRaceConnecting(false);
+
+        const myId = racePlayerIdRef.current ?? client.playerId;
+        const opponents = room.players
+          .filter((p) => p.connected && p.id !== myId)
+          .map((p) => ({ id: p.id, name: p.name, skin: p.skin }));
+
+        if (room.status === 'countdown') {
+          setRaceOpen(false);
+          setSettingsOpen(false);
+          setSkinsOpen(false);
+          engineRef.current?.setSkinPreviewOpen(false);
+          engineRef.current?.goHome();
+          engineRef.current?.prepareRaceGrid(opponents);
+          setRaceLiveMap({});
+        } else if (room.status === 'racing' && prevStatus !== 'racing') {
+          setRaceOpen(false);
+          engineRef.current?.startRace(room.seed, opponents, {
+            onState: (state) => {
+              client.sendRunnerState(state);
+              const selfId = racePlayerIdRef.current ?? client.playerId;
+              if (selfId) {
+                setRaceLiveMap((prev) => ({
+                  ...prev,
+                  [selfId]: {
+                    score: state.score,
+                    distance: state.distance,
+                    hearts: state.hearts,
+                    alive: state.alive,
+                  },
+                }));
+              }
+            },
+            onEliminated: (score, coins, distance) => {
+              client.sendEliminated(score, coins, distance);
+            },
+          });
+        } else if (room.status === 'lobby' && (prevStatus === 'finished' || prevStatus === 'countdown')) {
+          engineRef.current?.endRace();
+          engineRef.current?.goHome();
+          setRaceOpen(true);
+          setRaceLiveMap({});
+        }
+      },
+      onRunnerUpdate: (runner) => {
+        engineRef.current?.updateRemoteRunner(runner);
+        setRaceLiveMap((prev) => ({
+          ...prev,
+          [runner.id]: {
+            score: runner.score,
+            distance: runner.distance,
+            hearts: runner.hearts,
+            alive: runner.alive,
+          },
+        }));
+      },
+      onError: (msg) => {
+        setRaceError(msg);
+        setRaceConnecting(false);
+      },
+    });
+    raceClientRef.current = client;
+
+    return () => {
+      client.disconnect();
+      raceClientRef.current = null;
+    };
+  }, []);
+
+  // Smooth countdown ticker for synchronized 3-2-1-GO start
+  useEffect(() => {
+    if (!raceRoom || raceRoom.status !== 'countdown' || !raceRoom.countdownEndsAt) {
+      setRaceCountdownSec(null);
+      return;
+    }
+    const updateTick = () => {
+      const remMs = (raceRoom.countdownEndsAt ?? 0) - Date.now();
+      setRaceCountdownSec(remMs > 0 ? Math.ceil(remMs / 1000) : 0);
+    };
+    updateTick();
+    const id = window.setInterval(updateTick, 100);
+    return () => window.clearInterval(id);
+  }, [raceRoom]);
 
   useEffect(() => {
     let cancelled = false;
@@ -314,19 +441,82 @@ function CampusRunnerApp() {
   };
 
   const handlePlay = () => {
+    if (raceRoomRef.current) {
+      raceClientRef.current?.leaveRoom();
+      raceRoomRef.current = null;
+      prevRaceStatusRef.current = null;
+      setRaceRoom(null);
+    }
     setSettingsOpen(false);
     setLeaderboardOpen(false);
     setMissionsOpen(false);
     setScoreCardOpen(false);
+    setRaceOpen(false);
     openSkins(false);
     engineRef.current?.startGame();
   };
 
   const handleHome = () => {
+    if (raceRoomRef.current) {
+      raceClientRef.current?.leaveRoom();
+      raceRoomRef.current = null;
+      prevRaceStatusRef.current = null;
+      setRaceRoom(null);
+      setRaceLiveMap({});
+    }
     setSettingsOpen(false);
     setScoreCardOpen(false);
+    setRaceOpen(false);
     openSkins(false);
     engineRef.current?.goHome();
+  };
+
+  const handleOpenRace = () => {
+    soundEngine.unlock();
+    setSettingsOpen(false);
+    setLeaderboardOpen(false);
+    setMissionsOpen(false);
+    setScoreCardOpen(false);
+    openSkins(false);
+    setRaceError(null);
+    setRaceOpen(true);
+  };
+
+  const handleCreateRaceRoom = async () => {
+    setRaceError(null);
+    setRaceConnecting(true);
+    try {
+      await raceClientRef.current?.createRoom(displayName, hud.selectedSkin);
+    } catch (err) {
+      setRaceError(err instanceof Error ? err.message : 'Could not create race room.');
+      setRaceConnecting(false);
+    }
+  };
+
+  const handleJoinRaceRoom = async (code: string) => {
+    setRaceError(null);
+    setRaceConnecting(true);
+    try {
+      await raceClientRef.current?.joinRoom(code, displayName, hud.selectedSkin);
+    } catch (err) {
+      setRaceError(err instanceof Error ? err.message : 'Could not join race room.');
+      setRaceConnecting(false);
+    }
+  };
+
+  const handleLeaveRaceRoom = () => {
+    raceClientRef.current?.leaveRoom();
+    raceRoomRef.current = null;
+    prevRaceStatusRef.current = null;
+    setRaceRoom(null);
+    setRaceLiveMap({});
+    setRaceOpen(false);
+    engineRef.current?.endRace();
+    engineRef.current?.goHome();
+  };
+
+  const handleRaceRematch = () => {
+    raceClientRef.current?.requestRematch();
   };
 
   const handleOpenSkinsFromGameOver = () => {
@@ -378,6 +568,14 @@ function CampusRunnerApp() {
     setLeaderboardOpen(false);
     setMissionsOpen(false);
     setSettingsOpen(false);
+    setRaceOpen(false);
+    if (raceRoomRef.current) {
+      raceClientRef.current?.leaveRoom();
+      raceRoomRef.current = null;
+      prevRaceStatusRef.current = null;
+      setRaceRoom(null);
+      setRaceLiveMap({});
+    }
     openSkins(false);
     setIsGuest(false);
     engineRef.current?.goHome();
@@ -389,6 +587,14 @@ function CampusRunnerApp() {
     setLeaderboardOpen(false);
     setMissionsOpen(false);
     setScoreCardOpen(false);
+    setRaceOpen(false);
+    if (raceRoomRef.current) {
+      raceClientRef.current?.leaveRoom();
+      raceRoomRef.current = null;
+      prevRaceStatusRef.current = null;
+      setRaceRoom(null);
+      setRaceLiveMap({});
+    }
     openSkins(false);
     setIsGuest(false);
     engineRef.current?.goHome();
@@ -402,6 +608,26 @@ function CampusRunnerApp() {
 
   const isAuthenticated = authReady && ((Boolean(user) && profileReady) || isGuest);
   const displayName = user?.displayName?.trim() || (isGuest ? 'Guest Runner' : 'Student Runner');
+  const raceInviteAutoOpenedRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      raceInviteAutoOpenedRef.current ||
+      !isAuthenticated ||
+      !raceJoinCode ||
+      raceRoom
+    ) {
+      return;
+    }
+    raceInviteAutoOpenedRef.current = true;
+    setRaceOpen(true);
+  }, [isAuthenticated, raceJoinCode, raceRoom]);
+
+  useEffect(() => {
+    if (raceRoom?.status !== 'lobby') return;
+    raceClientRef.current?.updateProfile(displayName, hud.selectedSkin);
+  }, [raceRoom?.status, displayName, hud.selectedSkin]);
+
   const initials = displayName
     .split(/\s+/)
     .slice(0, 2)
@@ -934,6 +1160,15 @@ function CampusRunnerApp() {
 
                 <button
                   type="button"
+                  onClick={handleOpenRace}
+                  className="inline-flex items-center justify-center gap-2.5 rounded-2xl bg-cyan-400 px-6 py-4 font-display text-lg font-extrabold tracking-wide text-slate-950 shadow-[0_12px_28px_rgba(34,211,238,0.3)] hover:bg-cyan-300 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <Flag className="h-5 w-5" aria-hidden="true" />
+                  RACE
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => openSkins(true, 'character')}
                   className="inline-flex items-center justify-center gap-2.5 rounded-2xl border border-white/20 bg-slate-950/85 px-6 py-4 font-display text-lg font-bold text-white hover:bg-slate-900 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
                 >
@@ -1275,8 +1510,69 @@ function CampusRunnerApp() {
         </main>
       )}
 
-      {/* GAME OVER SCREEN */}
-      {isAuthenticated && hud.phase === 'gameover' && (
+      {/* SYNCHRONIZED RACE COUNTDOWN OVERLAY */}
+      {isAuthenticated && raceRoom?.status === 'countdown' && raceCountdownSec !== null && (
+        <div className="pointer-events-none fixed inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/25">
+          <div className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-[0.25em] text-cyan-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+            Room {raceRoom.code} · Get Ready
+          </div>
+          <div className="mt-1 font-score text-7xl sm:text-9xl font-black text-amber-300 drop-shadow-[0_8px_28px_rgba(0,0,0,0.95)] tabular-nums">
+            {raceCountdownSec > 0 ? raceCountdownSec : 'GO!'}
+          </div>
+        </div>
+      )}
+
+      {/* LIVE RACE STANDINGS HUD (during active multiplayer race) */}
+      {isAuthenticated && raceRoom?.status === 'racing' && hud.phase === 'playing' && (() => {
+        const ranked = [...raceRoom.players]
+          .filter((p) => p.connected)
+          .map((p) => {
+            const live = raceLiveMap[p.id];
+            return {
+              id: p.id,
+              name: p.name,
+              alive: live ? live.alive : p.alive,
+              hearts: live ? live.hearts : p.hearts,
+              distance: live ? live.distance : p.distance,
+              score: live ? live.score : p.score,
+            };
+          })
+          .sort((a, b) => {
+            if (a.alive !== b.alive) return a.alive ? -1 : 1;
+            return b.distance - a.distance;
+          });
+        return (
+          <div className="pointer-events-none fixed top-24 sm:top-28 left-3 sm:left-6 z-20 w-44 sm:w-52 rounded-xl border border-cyan-400/35 bg-slate-950/85 px-3 py-2 shadow-xl">
+            <div className="mb-1 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
+              <span>Live Race</span>
+              <span className="font-score text-slate-400">{raceRoom.code}</span>
+            </div>
+            <ul className="space-y-1">
+              {ranked.map((r, idx) => {
+                const isMe = r.id === racePlayerId;
+                return (
+                  <li
+                    key={r.id}
+                    className={`flex items-center justify-between gap-2 text-[11px] sm:text-xs ${
+                      isMe ? 'font-extrabold text-emerald-300' : 'text-slate-200'
+                    } ${!r.alive ? 'opacity-50 line-through' : ''}`}
+                  >
+                    <span className="truncate">
+                      #{idx + 1} {r.name}
+                    </span>
+                    <span className="font-score shrink-0 text-[10px] text-rose-300">
+                      {r.alive ? `${r.hearts}♥` : 'OUT'}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })()}
+
+      {/* GAME OVER SCREEN (solo OR waiting for race winner) */}
+      {isAuthenticated && hud.phase === 'gameover' && raceRoom?.status !== 'finished' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/80 p-5">
           <div className="w-full max-w-md rounded-2xl border border-rose-500/35 bg-slate-950/95 p-7 sm:p-8 text-center shadow-2xl">
             <div className="text-xs font-bold tracking-widest text-rose-400">
@@ -1386,6 +1682,112 @@ function CampusRunnerApp() {
           onClose={() => setMissionsOpen(false)}
         />
       )}
+
+      {/* MULTIPLAYER RACE LOBBY MODAL */}
+      {isAuthenticated && raceOpen && (!raceRoom || raceRoom.status === 'lobby') && (
+        <RaceLobbyModal
+          room={raceRoom}
+          playerId={racePlayerId}
+          initialJoinCode={raceJoinCode}
+          connecting={raceConnecting}
+          error={raceError}
+          onCreateRoom={() => void handleCreateRaceRoom()}
+          onJoinRoom={(code) => void handleJoinRaceRoom(code)}
+          onToggleReady={(ready) => raceClientRef.current?.setReady(ready)}
+          onStartRace={() => raceClientRef.current?.startRace()}
+          onLeaveRoom={handleLeaveRaceRoom}
+          onClose={() => setRaceOpen(false)}
+        />
+      )}
+
+      {/* MULTIPLAYER RACE PODIUM / RESULTS MODAL */}
+      {isAuthenticated && raceRoom?.status === 'finished' && (() => {
+        const sorted = [...raceRoom.players].sort((a, b) => (a.placement ?? 99) - (b.placement ?? 99));
+        const iWon = raceRoom.winnerId !== null && raceRoom.winnerId === racePlayerId;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-5"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-amber-400/40 bg-slate-950 p-6 sm:p-7 text-center shadow-2xl">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300">
+                <Crown className="h-7 w-7" aria-hidden="true" />
+              </div>
+              <div className="mt-2 text-xs font-extrabold uppercase tracking-widest text-cyan-300">
+                Race Complete · Room {raceRoom.code}
+              </div>
+              <h2 className="mt-1 font-display text-3xl font-extrabold text-white">
+                {iWon ? 'You Won the Race!' : 'Race Finished!'}
+              </h2>
+
+              <ol className="mt-5 space-y-2 text-left">
+                {sorted.map((p, idx) => {
+                  const place = p.placement ?? idx + 1;
+                  const isMe = p.id === racePlayerId;
+                  const badgeClass =
+                    place === 1
+                      ? 'bg-amber-400 text-slate-950'
+                      : place === 2
+                        ? 'bg-slate-200 text-slate-950'
+                        : 'bg-slate-800 text-slate-300';
+                  return (
+                    <li
+                      key={p.id}
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${
+                        isMe
+                          ? 'border-emerald-400/60 bg-emerald-950/40'
+                          : 'border-white/10 bg-slate-900/90'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-score text-xs font-bold ${badgeClass}`}>
+                          {place}
+                        </span>
+                        <span className="truncate font-display text-sm font-bold text-white">
+                          {p.name}
+                          {isMe && (
+                            <span className="ml-1.5 text-[10px] font-bold uppercase text-emerald-300">
+                              You
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-score text-sm font-bold text-amber-300 tabular-nums">
+                          {p.score.toLocaleString()} PTS
+                        </div>
+                        <div className="text-[10px] text-slate-400 tabular-nums">
+                          {Math.round(p.distance)}m · {p.coins} coins
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+
+              <div className="mt-6 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleLeaveRaceRoom}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-3.5 font-display text-sm font-bold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <Home className="h-4 w-4" aria-hidden="true" />
+                  Home
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRaceRematch}
+                  className="flex-[1.3] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-3.5 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  Rematch
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* SHAREABLE SCORE CARD MODAL */}
       {isAuthenticated && scoreCardOpen && lastRunSummary && (
