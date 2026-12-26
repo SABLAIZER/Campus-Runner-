@@ -3,12 +3,8 @@ export type MusicTrackId =
   | 'retro_arcade'
   | 'neon_rush'
   | 'campus_epic'
-  | 'when_the_saints'
-  | 'ode_to_joy'
   | 'campus_anthem'
-  | 'midnight_drive'
-  | 'cloud_thoughts'
-  | 'neon_switch';
+  | 'midnight_drive';
 export type MusicMode = 'menu' | 'play';
 
 export interface MusicTrackMeta {
@@ -70,187 +66,7 @@ function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-// ---------- SONG 1: "When the Saints Go Marching In" (Public Domain, Key of G Major, 128 BPM) ----------
-// 8th-note grid: 1 bar = 8 steps, 16 bars = 128 steps
-const WHEN_THE_SAINTS: MusicTrackData = {
-  id: 'when_the_saints',
-  title: 'When The Saints',
-  subtitle: 'Classic Sing-Along',
-  bpm: 128,
-  stepMs: 234, // 60000 / 128 / 2
-  totalSteps: 128,
-  melody: [
-    // Phrase 1: "Oh when the saints..." (bars 1-2)
-    { step: 2, midi: 67, len: 2 }, // G4
-    { step: 4, midi: 71, len: 2 }, // B4
-    { step: 6, midi: 72, len: 2 }, // C5
-    { step: 8, midi: 74, len: 8, vel: 1.08 }, // D5 (saints)
-    // Phrase 2: "Oh when the saints..." (bars 3-4)
-    { step: 18, midi: 67, len: 2 },
-    { step: 20, midi: 71, len: 2 },
-    { step: 22, midi: 72, len: 2 },
-    { step: 24, midi: 74, len: 8, vel: 1.08 },
-    // Phrase 3: "Oh when the saints go marching in" (bars 5-8)
-    { step: 34, midi: 67, len: 2 },
-    { step: 36, midi: 71, len: 2 },
-    { step: 38, midi: 72, len: 2 },
-    { step: 40, midi: 74, len: 4 },
-    { step: 44, midi: 71, len: 4 },
-    { step: 48, midi: 67, len: 4 },
-    { step: 52, midi: 71, len: 4 },
-    { step: 56, midi: 69, len: 8, vel: 1.05 }, // A4 (in)
-    // Phrase 4: "Oh Lord I want to be in that number" (bars 9-12)
-    { step: 66, midi: 71, len: 2 },
-    { step: 68, midi: 71, len: 2 },
-    { step: 70, midi: 69, len: 2 },
-    { step: 72, midi: 67, len: 5 },
-    { step: 78, midi: 67, len: 2 },
-    { step: 80, midi: 71, len: 4 },
-    { step: 84, midi: 74, len: 4 },
-    { step: 88, midi: 74, len: 2 },
-    { step: 90, midi: 72, len: 6, vel: 1.06 }, // C5 (number)
-    // Phrase 5: "When the saints go marching in!" (bars 13-16)
-    { step: 98, midi: 71, len: 2 },
-    { step: 100, midi: 72, len: 2 },
-    { step: 102, midi: 74, len: 4 },
-    { step: 106, midi: 71, len: 4 },
-    { step: 110, midi: 67, len: 4 },
-    { step: 114, midi: 69, len: 4 },
-    { step: 118, midi: 67, len: 9, vel: 1.12 }, // G4 (home!)
-  ],
-  chords: [
-    { step: 0, midis: [55, 59, 62], len: 8 }, // G
-    { step: 8, midis: [55, 59, 62], len: 8 },
-    { step: 16, midis: [55, 59, 62], len: 8 },
-    { step: 24, midis: [55, 59, 62], len: 8 },
-    { step: 32, midis: [55, 59, 62], len: 8 },
-    { step: 40, midis: [55, 59, 62], len: 8 },
-    { step: 48, midis: [55, 59, 62], len: 8 },
-    { step: 56, midis: [50, 57, 62], len: 8 }, // D
-    { step: 64, midis: [55, 59, 62], len: 8 },
-    { step: 72, midis: [55, 59, 62], len: 8 },
-    { step: 80, midis: [55, 59, 62], len: 8 },
-    { step: 88, midis: [48, 55, 60], len: 8 }, // C
-    { step: 96, midis: [48, 55, 60], len: 8 },
-    { step: 104, midis: [55, 59, 62], len: 8 },
-    { step: 112, midis: [50, 57, 62], len: 6 }, // D
-    { step: 118, midis: [55, 59, 62], len: 10 }, // G
-  ],
-  bass: [
-    { step: 0, midi: 43, len: 3 }, { step: 4, midi: 50, len: 3 },
-    { step: 8, midi: 43, len: 3 }, { step: 12, midi: 47, len: 3 },
-    { step: 16, midi: 43, len: 3 }, { step: 20, midi: 50, len: 3 },
-    { step: 24, midi: 43, len: 3 }, { step: 28, midi: 50, len: 3 },
-    { step: 32, midi: 43, len: 3 }, { step: 36, midi: 47, len: 3 },
-    { step: 40, midi: 43, len: 3 }, { step: 44, midi: 50, len: 3 },
-    { step: 48, midi: 43, len: 3 }, { step: 52, midi: 47, len: 3 },
-    { step: 56, midi: 50, len: 3 }, { step: 60, midi: 45, len: 3 },
-    { step: 64, midi: 43, len: 3 }, { step: 68, midi: 50, len: 3 },
-    { step: 72, midi: 43, len: 3 }, { step: 76, midi: 47, len: 3 },
-    { step: 80, midi: 43, len: 3 }, { step: 84, midi: 47, len: 3 },
-    { step: 88, midi: 48, len: 3 }, { step: 92, midi: 43, len: 3 },
-    { step: 96, midi: 48, len: 3 }, { step: 100, midi: 48, len: 3 },
-    { step: 104, midi: 43, len: 3 }, { step: 108, midi: 47, len: 3 },
-    { step: 112, midi: 50, len: 3 }, { step: 116, midi: 45, len: 2 },
-    { step: 118, midi: 43, len: 4 }, { step: 124, midi: 50, len: 3 },
-  ],
-  lyrics: [
-    { step: 0, text: 'Oh, when the saints...' },
-    { step: 16, text: 'Oh, when the saints...' },
-    { step: 32, text: 'Oh, when the saints go marching in!' },
-    { step: 64, text: 'Oh Lord, I want to be in that number...' },
-    { step: 96, text: 'When the saints go marching in!' },
-  ],
-};
-
-// ---------- SONG 2: "Ode to Joy" (Beethoven, Public Domain, Key of C Major, 126 BPM) ----------
-// 8th-note grid: 1 bar = 8 steps, 16 bars = 128 steps
-const ODE_TO_JOY: MusicTrackData = {
-  id: 'ode_to_joy',
-  title: 'Ode to Joy',
-  subtitle: 'Iconic Stadium Anthem',
-  bpm: 126,
-  stepMs: 238,
-  totalSteps: 128,
-  melody: [
-    // Bar 1: E E F G
-    { step: 0, midi: 64, len: 2 }, { step: 2, midi: 64, len: 2 }, { step: 4, midi: 65, len: 2 }, { step: 6, midi: 67, len: 2 },
-    // Bar 2: G F E D
-    { step: 8, midi: 67, len: 2 }, { step: 10, midi: 65, len: 2 }, { step: 12, midi: 64, len: 2 }, { step: 14, midi: 62, len: 2 },
-    // Bar 3: C C D E
-    { step: 16, midi: 60, len: 2 }, { step: 18, midi: 60, len: 2 }, { step: 20, midi: 62, len: 2 }, { step: 22, midi: 64, len: 2 },
-    // Bar 4: E. D D-
-    { step: 24, midi: 64, len: 3 }, { step: 27, midi: 62, len: 1 }, { step: 28, midi: 62, len: 4 },
-    // Bar 5: E E F G
-    { step: 32, midi: 64, len: 2 }, { step: 34, midi: 64, len: 2 }, { step: 36, midi: 65, len: 2 }, { step: 38, midi: 67, len: 2 },
-    // Bar 6: G F E D
-    { step: 40, midi: 67, len: 2 }, { step: 42, midi: 65, len: 2 }, { step: 44, midi: 64, len: 2 }, { step: 46, midi: 62, len: 2 },
-    // Bar 7: C C D E
-    { step: 48, midi: 60, len: 2 }, { step: 50, midi: 60, len: 2 }, { step: 52, midi: 62, len: 2 }, { step: 54, midi: 64, len: 2 },
-    // Bar 8: D. C C-
-    { step: 56, midi: 62, len: 3 }, { step: 59, midi: 60, len: 1 }, { step: 60, midi: 60, len: 4, vel: 1.08 },
-    // Bar 9: D D E C
-    { step: 64, midi: 62, len: 2 }, { step: 66, midi: 62, len: 2 }, { step: 68, midi: 64, len: 2 }, { step: 70, midi: 60, len: 2 },
-    // Bar 10: D E-F E C
-    { step: 72, midi: 62, len: 2 }, { step: 74, midi: 64, len: 1 }, { step: 75, midi: 65, len: 1 }, { step: 76, midi: 64, len: 2 }, { step: 78, midi: 60, len: 2 },
-    // Bar 11: D E-F E D
-    { step: 80, midi: 62, len: 2 }, { step: 82, midi: 64, len: 1 }, { step: 83, midi: 65, len: 1 }, { step: 84, midi: 64, len: 2 }, { step: 86, midi: 62, len: 2 },
-    // Bar 12: C D G3-
-    { step: 88, midi: 60, len: 2 }, { step: 90, midi: 62, len: 2 }, { step: 92, midi: 55, len: 4 },
-    // Bar 13: E E F G
-    { step: 96, midi: 64, len: 2 }, { step: 98, midi: 64, len: 2 }, { step: 100, midi: 65, len: 2 }, { step: 102, midi: 67, len: 2 },
-    // Bar 14: G F E D
-    { step: 104, midi: 67, len: 2 }, { step: 106, midi: 65, len: 2 }, { step: 108, midi: 64, len: 2 }, { step: 110, midi: 62, len: 2 },
-    // Bar 15: C C D E
-    { step: 112, midi: 60, len: 2 }, { step: 114, midi: 60, len: 2 }, { step: 116, midi: 62, len: 2 }, { step: 118, midi: 64, len: 2 },
-    // Bar 16: D. C C-
-    { step: 120, midi: 62, len: 3 }, { step: 123, midi: 60, len: 1 }, { step: 124, midi: 60, len: 4, vel: 1.12 },
-  ],
-  chords: [
-    { step: 0, midis: [48, 55, 60], len: 8 }, // C
-    { step: 8, midis: [55, 59, 62], len: 8 }, // G
-    { step: 16, midis: [48, 55, 60], len: 8 }, // C
-    { step: 24, midis: [55, 59, 62], len: 8 }, // G
-    { step: 32, midis: [48, 55, 60], len: 8 }, // C
-    { step: 40, midis: [55, 59, 62], len: 8 }, // G
-    { step: 48, midis: [48, 55, 60], len: 8 }, // C
-    { step: 56, midis: [55, 59, 62], len: 4 }, { step: 60, midis: [48, 55, 60], len: 4 },
-    { step: 64, midis: [55, 59, 62], len: 8 }, // G
-    { step: 72, midis: [55, 59, 62], len: 8 },
-    { step: 80, midis: [55, 59, 62], len: 8 },
-    { step: 88, midis: [53, 57, 60], len: 4 }, { step: 92, midis: [55, 59, 62], len: 4 },
-    { step: 96, midis: [48, 55, 60], len: 8 }, // C
-    { step: 104, midis: [55, 59, 62], len: 8 }, // G
-    { step: 112, midis: [48, 55, 60], len: 8 }, // C
-    { step: 120, midis: [55, 59, 62], len: 4 }, { step: 124, midis: [48, 55, 60], len: 4 },
-  ],
-  bass: [
-    { step: 0, midi: 48, len: 3 }, { step: 4, midi: 43, len: 3 },
-    { step: 8, midi: 43, len: 3 }, { step: 12, midi: 50, len: 3 },
-    { step: 16, midi: 48, len: 3 }, { step: 20, midi: 43, len: 3 },
-    { step: 24, midi: 43, len: 3 }, { step: 28, midi: 43, len: 3 },
-    { step: 32, midi: 48, len: 3 }, { step: 36, midi: 43, len: 3 },
-    { step: 40, midi: 43, len: 3 }, { step: 44, midi: 50, len: 3 },
-    { step: 48, midi: 48, len: 3 }, { step: 52, midi: 43, len: 3 },
-    { step: 56, midi: 43, len: 3 }, { step: 60, midi: 48, len: 3 },
-    { step: 64, midi: 43, len: 3 }, { step: 68, midi: 48, len: 3 },
-    { step: 72, midi: 43, len: 3 }, { step: 76, midi: 48, len: 3 },
-    { step: 80, midi: 43, len: 3 }, { step: 84, midi: 45, len: 3 },
-    { step: 88, midi: 41, len: 3 }, { step: 92, midi: 43, len: 3 },
-    { step: 96, midi: 48, len: 3 }, { step: 100, midi: 43, len: 3 },
-    { step: 104, midi: 43, len: 3 }, { step: 108, midi: 50, len: 3 },
-    { step: 112, midi: 48, len: 3 }, { step: 116, midi: 43, len: 3 },
-    { step: 120, midi: 43, len: 3 }, { step: 124, midi: 48, len: 4 },
-  ],
-  lyrics: [
-    { step: 0, text: 'Joyful, joyful, run the avenue...' },
-    { step: 32, text: 'Keep on sprinting, dodge the traffic...' },
-    { step: 64, text: 'Rise up higher, claim the trophy...' },
-    { step: 96, text: 'Race to victory, Ode to Joy!' },
-  ],
-};
-
-// ---------- SONG 3: "Campus Anthem" (Original Highlife/Afropop groove, C Major, 118 BPM) ----------
+// ---------- SONG 1: "Campus Anthem" (Original Highlife/Afropop groove, C Major, 118 BPM) ----------
 const CAMPUS_ANTHEM: MusicTrackData = {
   id: 'campus_anthem',
   title: 'Campus Anthem',
@@ -360,116 +176,6 @@ const MIDNIGHT_DRIVE: MusicTrackData = {
   ],
 };
 
-// ---------- TRACK 5: "Cloud Thoughts" (Original Late-Night Trap, E Minor, 140 BPM) ----------
-// 8th-note grid: 1 bar = 8 steps, 8 bars = 64 steps (Em -> D -> C -> D)
-const CLOUD_THOUGHTS: MusicTrackData = {
-  id: 'cloud_thoughts',
-  title: 'Cloud Thoughts',
-  subtitle: 'Original Melodic Trap',
-  style: 'emotrap',
-  bpm: 140,
-  stepMs: 214,
-  totalSteps: 64,
-  melody: [
-    // Bars 1-2 (Em)
-    { step: 0, midi: 71, len: 2, vel: 0.92 }, // B4
-    { step: 2, midi: 76, len: 3, vel: 0.98 }, // E5
-    { step: 5, midi: 74, len: 2, vel: 0.8 }, // D5
-    { step: 8, midi: 71, len: 3, vel: 0.88 }, // B4
-    { step: 12, midi: 67, len: 4, vel: 0.84 }, // G4
-    // Bars 3-4 (D)
-    { step: 16, midi: 69, len: 2, vel: 0.92 }, // A4
-    { step: 18, midi: 74, len: 3, vel: 0.96 }, // D5
-    { step: 21, midi: 72, len: 2, vel: 0.8 }, // C5
-    { step: 24, midi: 69, len: 3, vel: 0.86 }, // A4
-    { step: 28, midi: 66, len: 4, vel: 0.82 }, // F#4
-    // Bars 5-6 (C)
-    { step: 32, midi: 67, len: 2, vel: 0.92 }, // G4
-    { step: 34, midi: 72, len: 3, vel: 0.98 }, // C5
-    { step: 37, midi: 71, len: 2, vel: 0.84 }, // B4
-    { step: 40, midi: 76, len: 4, vel: 0.94 }, // E5
-    { step: 44, midi: 74, len: 4, vel: 0.88 }, // D5
-    // Bars 7-8 (D)
-    { step: 48, midi: 74, len: 2, vel: 0.94 }, // D5
-    { step: 50, midi: 76, len: 2, vel: 0.9 }, // E5
-    { step: 52, midi: 74, len: 2, vel: 0.84 }, // D5
-    { step: 54, midi: 71, len: 2, vel: 0.86 }, // B4
-    { step: 56, midi: 69, len: 4, vel: 0.92 }, // A4
-    { step: 60, midi: 71, len: 4, vel: 0.88 }, // B4
-  ],
-  chords: [
-    { step: 0, midis: [40, 47, 52, 55], len: 16 }, // Em
-    { step: 16, midis: [38, 45, 50, 54], len: 16 }, // D
-    { step: 32, midis: [36, 43, 48, 52], len: 16 }, // C
-    { step: 48, midis: [38, 45, 50, 54], len: 16 }, // D
-  ],
-  bass: [
-    { step: 0, midi: 40, len: 5 }, { step: 7, midi: 40, len: 3 }, { step: 12, midi: 39, len: 4 },
-    { step: 16, midi: 38, len: 6 }, { step: 26, midi: 38, len: 4 },
-    { step: 32, midi: 36, len: 6 }, { step: 42, midi: 36, len: 4 },
-    { step: 48, midi: 38, len: 5 }, { step: 56, midi: 38, len: 3 }, { step: 61, midi: 42, len: 3 },
-  ],
-  lyrics: [
-    { step: 0, text: 'Head in the clouds, feet on the road...' },
-    { step: 16, text: 'Golden dust drifting past the gate...' },
-    { step: 32, text: 'No looking back, just breathe and run...' },
-    { step: 48, text: 'Echoes fade as we hit top speed...' },
-  ],
-};
-
-// ---------- TRACK 6: "Neon Switch" (Original Bass-Boosted Dark Trap, F Minor, 146 BPM) ----------
-const NEON_SWITCH: MusicTrackData = {
-  id: 'neon_switch',
-  title: 'Neon Switch',
-  subtitle: 'Original Heavy Bass Beat',
-  style: 'emotrap',
-  bpm: 146,
-  stepMs: 205,
-  totalSteps: 64,
-  melody: [
-    { step: 0, midi: 65, len: 2, vel: 1.0 },
-    { step: 4, midi: 68, len: 2, vel: 0.92 },
-    { step: 6, midi: 72, len: 2, vel: 0.95 },
-    { step: 8, midi: 70, len: 3, vel: 0.9 },
-    { step: 12, midi: 68, len: 2, vel: 0.85 },
-    { step: 14, midi: 67, len: 2, vel: 0.88 },
-    { step: 16, midi: 65, len: 2, vel: 1.0 },
-    { step: 20, midi: 73, len: 2, vel: 0.96 },
-    { step: 22, midi: 72, len: 2, vel: 0.92 },
-    { step: 24, midi: 68, len: 3, vel: 0.88 },
-    { step: 28, midi: 67, len: 4, vel: 0.86 },
-    { step: 32, midi: 72, len: 2, vel: 1.0 },
-    { step: 34, midi: 73, len: 2, vel: 0.95 },
-    { step: 36, midi: 72, len: 2, vel: 0.92 },
-    { step: 40, midi: 68, len: 2, vel: 0.92 },
-    { step: 42, midi: 70, len: 2, vel: 0.9 },
-    { step: 44, midi: 68, len: 4, vel: 0.86 },
-    { step: 48, midi: 67, len: 2, vel: 0.95 },
-    { step: 50, midi: 68, len: 2, vel: 0.92 },
-    { step: 52, midi: 70, len: 2, vel: 0.95 },
-    { step: 56, midi: 72, len: 3, vel: 1.0 },
-    { step: 60, midi: 65, len: 4, vel: 0.94 },
-  ],
-  chords: [
-    { step: 0, midis: [41, 44, 48], len: 16 }, // Fm
-    { step: 16, midis: [37, 44, 49], len: 16 }, // Db
-    { step: 32, midis: [39, 43, 46], len: 16 }, // Eb
-    { step: 48, midis: [36, 40, 43], len: 16 }, // C
-  ],
-  bass: [
-    { step: 0, midi: 29, len: 4 }, { step: 6, midi: 29, len: 3 }, { step: 12, midi: 32, len: 3 },
-    { step: 16, midi: 37, len: 4 }, { step: 22, midi: 37, len: 3 }, { step: 28, midi: 36, len: 3 },
-    { step: 32, midi: 39, len: 4 }, { step: 38, midi: 39, len: 3 }, { step: 44, midi: 37, len: 3 },
-    { step: 48, midi: 36, len: 5 }, { step: 56, midi: 36, len: 3 }, { step: 61, midi: 29, len: 3 },
-  ],
-  lyrics: [
-    { step: 0, text: 'Heavy bass drop · Neon switch!' },
-    { step: 16, text: 'Weave through traffic, stay locked in!' },
-    { step: 32, text: 'Campus lights flashing as we fly!' },
-    { step: 48, text: 'Turn the volume up, hit top gear!' },
-  ],
-};
-
 // ---------- MIXKIT ROYALTY-FREE TRACK: "Love" (Funk / Groovy Instrumental) ----------
 const MIXKIT_LOVE: MusicTrackData = {
   id: 'mixkit_love',
@@ -574,24 +280,6 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
     audioSrc: CAMPUS_EPIC.audioSrc,
   },
   {
-    id: WHEN_THE_SAINTS.id,
-    title: WHEN_THE_SAINTS.title,
-    subtitle: WHEN_THE_SAINTS.subtitle,
-    bpm: WHEN_THE_SAINTS.bpm,
-    stepMs: WHEN_THE_SAINTS.stepMs,
-    totalSteps: WHEN_THE_SAINTS.totalSteps,
-    style: 'classic',
-  },
-  {
-    id: ODE_TO_JOY.id,
-    title: ODE_TO_JOY.title,
-    subtitle: ODE_TO_JOY.subtitle,
-    bpm: ODE_TO_JOY.bpm,
-    stepMs: ODE_TO_JOY.stepMs,
-    totalSteps: ODE_TO_JOY.totalSteps,
-    style: 'classic',
-  },
-  {
     id: CAMPUS_ANTHEM.id,
     title: CAMPUS_ANTHEM.title,
     subtitle: CAMPUS_ANTHEM.subtitle,
@@ -609,24 +297,6 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
     totalSteps: MIDNIGHT_DRIVE.totalSteps,
     style: 'emotrap',
   },
-  {
-    id: CLOUD_THOUGHTS.id,
-    title: CLOUD_THOUGHTS.title,
-    subtitle: CLOUD_THOUGHTS.subtitle,
-    bpm: CLOUD_THOUGHTS.bpm,
-    stepMs: CLOUD_THOUGHTS.stepMs,
-    totalSteps: CLOUD_THOUGHTS.totalSteps,
-    style: 'emotrap',
-  },
-  {
-    id: NEON_SWITCH.id,
-    title: NEON_SWITCH.title,
-    subtitle: NEON_SWITCH.subtitle,
-    bpm: NEON_SWITCH.bpm,
-    stepMs: NEON_SWITCH.stepMs,
-    totalSteps: NEON_SWITCH.totalSteps,
-    style: 'emotrap',
-  },
 ];
 
 const TRACK_MAP: Record<MusicTrackId, MusicTrackData> = {
@@ -634,12 +304,8 @@ const TRACK_MAP: Record<MusicTrackId, MusicTrackData> = {
   retro_arcade: RETRO_ARCADE,
   neon_rush: NEON_RUSH,
   campus_epic: CAMPUS_EPIC,
-  when_the_saints: WHEN_THE_SAINTS,
-  ode_to_joy: ODE_TO_JOY,
   campus_anthem: CAMPUS_ANTHEM,
   midnight_drive: MIDNIGHT_DRIVE,
-  cloud_thoughts: CLOUD_THOUGHTS,
-  neon_switch: NEON_SWITCH,
 };
 
 function clamp01(value: number): number {
@@ -653,12 +319,8 @@ function isValidTrackId(raw: unknown): raw is MusicTrackId {
     raw === 'retro_arcade' ||
     raw === 'neon_rush' ||
     raw === 'campus_epic' ||
-    raw === 'when_the_saints' ||
-    raw === 'ode_to_joy' ||
     raw === 'campus_anthem' ||
-    raw === 'midnight_drive' ||
-    raw === 'cloud_thoughts' ||
-    raw === 'neon_switch'
+    raw === 'midnight_drive'
   );
 }
 

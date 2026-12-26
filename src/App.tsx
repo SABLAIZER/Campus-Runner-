@@ -62,6 +62,12 @@ import {
   RunFinishedSummary,
 } from './game/CampusRunnerEngine';
 import { RaceAuthRequiredError, RaceClient, type RaceTransport } from './game/raceClient';
+import {
+  type AiRivalState,
+  buildAiRaceRoomSnapshot,
+  createAiRivals,
+  stepAiRivals,
+} from './game/aiRivals';
 import type { PublicRaceRoomSummary, RaceRoomSnapshot } from './game/raceTypes';
 import {
   LeaderboardEntry,
@@ -232,6 +238,23 @@ function CampusRunnerApp() {
   const [raceLiveMap, setRaceLiveMap] = useState<
     Record<string, { score: number; distance: number; hearts: number; alive: boolean }>
   >({});
+
+  // AI Quick Run Practice Race refs
+  const isAiRaceRef = useRef(false);
+  const aiRivalsRef = useRef<AiRivalState[]>([]);
+  const aiIntervalRef = useRef<number | null>(null);
+  const aiStartTimeoutRef = useRef<number | null>(null);
+  const aiBotCountRef = useRef(3);
+  const aiSeedRef = useRef(1);
+  const aiStartedAtRef = useRef(0);
+  const aiPlayerStatsRef = useRef({
+    alive: true,
+    hearts: 3,
+    score: 0,
+    coins: 0,
+    distance: 0,
+    eliminatedAt: null as number | null,
+  });
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -444,6 +467,14 @@ function CampusRunnerApp() {
     raceClientRef.current = client;
 
     return () => {
+      if (aiIntervalRef.current !== null) {
+        window.clearInterval(aiIntervalRef.current);
+        aiIntervalRef.current = null;
+      }
+      if (aiStartTimeoutRef.current !== null) {
+        window.clearTimeout(aiStartTimeoutRef.current);
+        aiStartTimeoutRef.current = null;
+      }
       client.disconnect();
       raceClientRef.current = null;
     };
@@ -720,6 +751,207 @@ function CampusRunnerApp() {
     });
   };
 
+  const stopAiRaceTimers = () => {
+    if (aiIntervalRef.current !== null) {
+      window.clearInterval(aiIntervalRef.current);
+      aiIntervalRef.current = null;
+    }
+    if (aiStartTimeoutRef.current !== null) {
+      window.clearTimeout(aiStartTimeoutRef.current);
+      aiStartTimeoutRef.current = null;
+    }
+  };
+
+  const finishAiRace = () => {
+    if (!isAiRaceRef.current) return;
+    stopAiRaceTimers();
+    const myId = 'player_local';
+    const finishedSnap = buildAiRaceRoomSnapshot(
+      'AI',
+      aiSeedRef.current,
+      'finished',
+      myId,
+      displayName,
+      hud.selectedSkin,
+      aiPlayerStatsRef.current,
+      aiRivalsRef.current,
+      null,
+      aiStartedAtRef.current,
+    );
+    prevRaceStatusRef.current = 'finished';
+    raceRoomRef.current = finishedSnap;
+    setRaceRoom(finishedSnap);
+    if (finishedSnap.winnerId === myId) {
+      soundEngine.playNewLeaderFanfare();
+    }
+  };
+
+  const handleStartAiRace = (botCount: number) => {
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    if (raceRoomRef.current && !isAiRaceRef.current) {
+      raceClientRef.current?.leaveRoom();
+    }
+    stopAiRaceTimers();
+
+    const myId = 'player_local';
+    const count = Math.max(1, Math.min(3, Math.round(botCount)));
+    const seed = Math.max(1, Math.floor(Math.random() * 2_147_483_646));
+    const rivals = createAiRivals(count, hud.selectedSkin);
+
+    isAiRaceRef.current = true;
+    aiBotCountRef.current = count;
+    aiSeedRef.current = seed;
+    aiRivalsRef.current = rivals;
+    aiPlayerStatsRef.current = {
+      alive: true,
+      hearts: 3,
+      score: 0,
+      coins: 0,
+      distance: 0,
+      eliminatedAt: null,
+    };
+
+    const countdownEndsAt = Date.now() + 3100;
+    racePlayerIdRef.current = myId;
+    setRacePlayerId(myId);
+    setRaceError(null);
+    setRaceNeedsAuth(false);
+    setRaceConnecting(false);
+    setRaceOpen(false);
+    setSettingsOpen(false);
+    setSkinsOpen(false);
+    setRaceLiveMap({});
+
+    const countdownSnap = buildAiRaceRoomSnapshot(
+      'AI',
+      seed,
+      'countdown',
+      myId,
+      displayName,
+      hud.selectedSkin,
+      aiPlayerStatsRef.current,
+      rivals,
+      countdownEndsAt,
+      null,
+    );
+    prevRaceStatusRef.current = 'countdown';
+    raceRoomRef.current = countdownSnap;
+    setRaceRoom(countdownSnap);
+
+    const opponents = rivals.map((r) => ({ id: r.id, name: r.name, skin: r.skin }));
+    engineRef.current?.setSkinPreviewOpen(false);
+    engineRef.current?.goHome();
+    engineRef.current?.prepareRaceGrid(opponents);
+
+    aiStartTimeoutRef.current = window.setTimeout(() => {
+      if (!isAiRaceRef.current) return;
+      const startedAt = Date.now();
+      aiStartedAtRef.current = startedAt;
+      const racingSnap = buildAiRaceRoomSnapshot(
+        'AI',
+        seed,
+        'racing',
+        myId,
+        displayName,
+        hud.selectedSkin,
+        aiPlayerStatsRef.current,
+        aiRivalsRef.current,
+        null,
+        startedAt,
+      );
+      prevRaceStatusRef.current = 'racing';
+      raceRoomRef.current = racingSnap;
+      setRaceRoom(racingSnap);
+
+      engineRef.current?.startRace(seed, opponents, {
+        onState: (state) => {
+          aiPlayerStatsRef.current = {
+            alive: state.alive,
+            hearts: state.hearts,
+            score: state.score,
+            coins: state.coins,
+            distance: state.distance,
+            eliminatedAt: aiPlayerStatsRef.current.eliminatedAt,
+          };
+          setRaceLiveMap((prev) => ({
+            ...prev,
+            [myId]: {
+              score: state.score,
+              distance: state.distance,
+              hearts: state.hearts,
+              alive: state.alive,
+            },
+          }));
+        },
+        onEliminated: (score, coins, distance) => {
+          aiPlayerStatsRef.current = {
+            alive: false,
+            hearts: 0,
+            score,
+            coins,
+            distance,
+            eliminatedAt: Date.now(),
+          };
+          const aliveBots = aiRivalsRef.current.filter((r) => r.alive).length;
+          if (aliveBots === 0) {
+            finishAiRace();
+          }
+        },
+      });
+
+      let lastTick = performance.now();
+      aiIntervalRef.current = window.setInterval(() => {
+        if (!isAiRaceRef.current) return;
+        const now = performance.now();
+        const dt = Math.min(0.2, Math.max(0.01, (now - lastTick) / 1000));
+        lastTick = now;
+        const elapsedSec = (Date.now() - startedAt) / 1000;
+
+        stepAiRivals(aiRivalsRef.current, dt, aiPlayerStatsRef.current.distance, elapsedSec);
+
+        const nextLive: Record<string, { score: number; distance: number; hearts: number; alive: boolean }> = {
+          [myId]: {
+            score: aiPlayerStatsRef.current.score,
+            distance: aiPlayerStatsRef.current.distance,
+            hearts: aiPlayerStatsRef.current.hearts,
+            alive: aiPlayerStatsRef.current.alive,
+          },
+        };
+        for (const bot of aiRivalsRef.current) {
+          engineRef.current?.updateRemoteRunner({
+            id: bot.id,
+            x: bot.x,
+            y: bot.y,
+            sliding: bot.slideTimer > 0,
+            distance: bot.distance,
+            score: bot.score,
+            coins: bot.coins,
+            hearts: bot.hearts,
+            alive: bot.alive,
+            powerUp: bot.powerUp,
+            powerUpSeq: bot.powerUpSeq,
+            hitSeq: bot.hitSeq,
+          });
+          nextLive[bot.id] = {
+            score: bot.score,
+            distance: bot.distance,
+            hearts: bot.hearts,
+            alive: bot.alive,
+          };
+        }
+        setRaceLiveMap(nextLive);
+
+        const aliveCount =
+          (aiPlayerStatsRef.current.alive ? 1 : 0) +
+          aiRivalsRef.current.filter((r) => r.alive).length;
+        if (aliveCount <= 1 && elapsedSec > 2) {
+          finishAiRace();
+        }
+      }, 100);
+    }, 3100);
+  };
+
   const handleQuickMatch = async () => {
     setRaceError(null);
     setRaceNeedsAuth(false);
@@ -792,7 +1024,13 @@ function CampusRunnerApp() {
   };
 
   const handleLeaveRaceRoom = () => {
-    raceClientRef.current?.leaveRoom();
+    stopAiRaceTimers();
+    const wasAi = isAiRaceRef.current;
+    isAiRaceRef.current = false;
+    aiRivalsRef.current = [];
+    if (!wasAi) {
+      raceClientRef.current?.leaveRoom();
+    }
     raceRoomRef.current = null;
     prevRaceStatusRef.current = null;
     setRaceRoom(null);
@@ -803,6 +1041,10 @@ function CampusRunnerApp() {
   };
 
   const handleRaceRematch = () => {
+    if (isAiRaceRef.current) {
+      handleStartAiRace(aiBotCountRef.current);
+      return;
+    }
     raceClientRef.current?.requestRematch();
   };
 
@@ -2497,6 +2739,15 @@ function CampusRunnerApp() {
                 >
                   Next Rival
                 </button>
+                {isAiRaceRef.current && (
+                  <button
+                    type="button"
+                    onClick={finishAiRace}
+                    className="rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 py-2 font-display text-xs font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
+                  >
+                    Results
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleLeaveRaceRoom}
@@ -2684,6 +2935,7 @@ function CampusRunnerApp() {
             handleRequestSignIn();
           }}
           onCreateRoom={(isPublic) => void handleCreateRaceRoom(isPublic)}
+          onStartAiRace={handleStartAiRace}
           onQuickMatch={() => void handleQuickMatch()}
           onRefreshPublicRooms={handleRefreshPublicRooms}
           onJoinRoom={(code) => void handleJoinRaceRoom(code)}

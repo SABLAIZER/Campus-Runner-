@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Bot,
   Check,
   Copy,
   Crown,
@@ -29,6 +30,7 @@ interface RaceLobbyModalProps {
   transport?: 'ws' | 'cloud' | null;
   onRequestSignIn?: () => void;
   onCreateRoom: (isPublic?: boolean) => void;
+  onStartAiRace?: (botCount: number) => void;
   onQuickMatch?: () => void;
   onRefreshPublicRooms?: () => void;
   onJoinRoom: (code: string) => void;
@@ -51,6 +53,7 @@ export function RaceLobbyModal({
   transport,
   onRequestSignIn,
   onCreateRoom,
+  onStartAiRace,
   onQuickMatch,
   onRefreshPublicRooms,
   onJoinRoom,
@@ -61,6 +64,7 @@ export function RaceLobbyModal({
 }: RaceLobbyModalProps) {
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [isPublicRoom, setIsPublicRoom] = useState(true);
+  const [aiBotCount, setAiBotCount] = useState(3);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -157,16 +161,56 @@ export function RaceLobbyModal({
 
           {!room ? (
             <div className="space-y-3.5">
+              {/* Quick Run vs AI Rivals */}
+              {onStartAiRace && (
+                <div className="rounded-xl border border-amber-400/45 bg-amber-950/25 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 font-display text-sm font-extrabold text-amber-300">
+                      <Bot className="h-4 w-4" aria-hidden="true" />
+                      Quick Run · AI Rivals
+                    </div>
+                    <div className="inline-flex rounded-lg border border-white/10 bg-slate-950 p-0.5 text-[11px] font-bold">
+                      {[1, 2, 3].map((count) => (
+                        <button
+                          key={count}
+                          type="button"
+                          onClick={() => setAiBotCount(count)}
+                          className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                            aiBotCount === count
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {count} AI
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-300">
+                    Feel the full multiplayer race right away against {aiBotCount} smart AI{' '}
+                    {aiBotCount === 1 ? 'runner' : 'runners'} — works offline too!
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onStartAiRace(aiBotCount)}
+                    className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 font-display text-sm font-extrabold text-slate-950 hover:bg-amber-300 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <Play className="h-4 w-4 fill-slate-950" aria-hidden="true" />
+                    Start Quick Run ({aiBotCount + 1} Runners)
+                  </button>
+                </div>
+              )}
+
               {/* Instant Public Quick Match */}
               {onQuickMatch && (
                 <button
                   type="button"
                   disabled={connecting}
                   onClick={onQuickMatch}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3.5 font-display text-sm font-extrabold text-slate-950 hover:bg-amber-300 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 py-3 font-display text-sm font-extrabold text-cyan-200 hover:bg-cyan-500/25 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
                 >
                   <Zap className="h-4 w-4" aria-hidden="true" />
-                  {connecting ? 'Finding Runners...' : 'Quick Match · Public Race'}
+                  {connecting ? 'Finding Runners...' : 'Online Quick Match · Public Race'}
                 </button>
               )}
 
