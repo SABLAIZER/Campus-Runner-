@@ -1,5 +1,8 @@
 export type MusicTrackId =
   | 'mixkit_love'
+  | 'retro_arcade'
+  | 'neon_rush'
+  | 'campus_epic'
   | 'when_the_saints'
   | 'ode_to_joy'
   | 'campus_anthem'
@@ -483,6 +486,52 @@ const MIXKIT_LOVE: MusicTrackData = {
   lyrics: [],
 };
 
+// ---------- PIXABAY ROYALTY-FREE TRACKS ----------
+const RETRO_ARCADE: MusicTrackData = {
+  id: 'retro_arcade',
+  title: 'Retro Arcade',
+  subtitle: 'Pixabay Funky Chiptune',
+  bpm: 118,
+  stepMs: 254,
+  totalSteps: 64,
+  style: 'audio',
+  audioSrc: '/assets/aistudio/the_mountain-retro-game-593063_4dc6ccaf.mp3',
+  melody: [],
+  bass: [],
+  chords: [],
+  lyrics: [],
+};
+
+const NEON_RUSH: MusicTrackData = {
+  id: 'neon_rush',
+  title: 'Neon Rush EDM',
+  subtitle: 'Pixabay Video Game Bass',
+  bpm: 140,
+  stepMs: 214,
+  totalSteps: 64,
+  style: 'audio',
+  audioSrc: '/assets/aistudio/atlasaudio-video-game-617620_d433792d.mp3',
+  melody: [],
+  bass: [],
+  chords: [],
+  lyrics: [],
+};
+
+const CAMPUS_EPIC: MusicTrackData = {
+  id: 'campus_epic',
+  title: 'Epic Chase',
+  subtitle: 'Pixabay Cinematic Trailer',
+  bpm: 120,
+  stepMs: 250,
+  totalSteps: 64,
+  style: 'audio',
+  audioSrc: '/assets/aistudio/atlasaudio-game-trailer-645987_e0d0495a.mp3',
+  melody: [],
+  bass: [],
+  chords: [],
+  lyrics: [],
+};
+
 export const MUSIC_TRACKS: MusicTrackMeta[] = [
   {
     id: MIXKIT_LOVE.id,
@@ -493,6 +542,36 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
     totalSteps: MIXKIT_LOVE.totalSteps,
     style: 'audio',
     audioSrc: MIXKIT_LOVE.audioSrc,
+  },
+  {
+    id: RETRO_ARCADE.id,
+    title: RETRO_ARCADE.title,
+    subtitle: RETRO_ARCADE.subtitle,
+    bpm: RETRO_ARCADE.bpm,
+    stepMs: RETRO_ARCADE.stepMs,
+    totalSteps: RETRO_ARCADE.totalSteps,
+    style: 'audio',
+    audioSrc: RETRO_ARCADE.audioSrc,
+  },
+  {
+    id: NEON_RUSH.id,
+    title: NEON_RUSH.title,
+    subtitle: NEON_RUSH.subtitle,
+    bpm: NEON_RUSH.bpm,
+    stepMs: NEON_RUSH.stepMs,
+    totalSteps: NEON_RUSH.totalSteps,
+    style: 'audio',
+    audioSrc: NEON_RUSH.audioSrc,
+  },
+  {
+    id: CAMPUS_EPIC.id,
+    title: CAMPUS_EPIC.title,
+    subtitle: CAMPUS_EPIC.subtitle,
+    bpm: CAMPUS_EPIC.bpm,
+    stepMs: CAMPUS_EPIC.stepMs,
+    totalSteps: CAMPUS_EPIC.totalSteps,
+    style: 'audio',
+    audioSrc: CAMPUS_EPIC.audioSrc,
   },
   {
     id: WHEN_THE_SAINTS.id,
@@ -552,6 +631,9 @@ export const MUSIC_TRACKS: MusicTrackMeta[] = [
 
 const TRACK_MAP: Record<MusicTrackId, MusicTrackData> = {
   mixkit_love: MIXKIT_LOVE,
+  retro_arcade: RETRO_ARCADE,
+  neon_rush: NEON_RUSH,
+  campus_epic: CAMPUS_EPIC,
   when_the_saints: WHEN_THE_SAINTS,
   ode_to_joy: ODE_TO_JOY,
   campus_anthem: CAMPUS_ANTHEM,
@@ -568,6 +650,9 @@ function clamp01(value: number): number {
 function isValidTrackId(raw: unknown): raw is MusicTrackId {
   return (
     raw === 'mixkit_love' ||
+    raw === 'retro_arcade' ||
+    raw === 'neon_rush' ||
+    raw === 'campus_epic' ||
     raw === 'when_the_saints' ||
     raw === 'ode_to_joy' ||
     raw === 'campus_anthem' ||
