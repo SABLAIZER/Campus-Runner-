@@ -1260,6 +1260,42 @@ export class CampusRunnerEngine {
     this.pushHud(true);
   }
 
+  /** Credits coins from the 7-day streak bonus without triggering a skin-spend cloud write. */
+  public creditStreakCoins(amount: number): number {
+    const safe = Math.max(0, Math.floor(amount));
+    if (safe > 0) {
+      this.bankedCoins += safe;
+      saveSkinSaveState({
+        bankedCoins: this.bankedCoins,
+        unlockedSkins: this.unlockedSkins,
+        selectedSkin: this.selectedSkin,
+      });
+      soundEngine.unlock();
+      this.spawnBurst(this.playerX, this.playerY + 1.1, 0, 'gold', 16);
+      this.pushHud(true);
+    }
+    return this.bankedCoins;
+  }
+
+  /** Loads earned rare power-ups into held run slots (up to MAX_HELD_POWERUPS). */
+  public grantHeldPowerUps(items: PowerUpKind[]): number {
+    if (!items || items.length === 0) return 0;
+    let added = 0;
+    for (const kind of items) {
+      if (this.heldPowerUps.length >= MAX_HELD_POWERUPS) break;
+      this.heldPowerUps.push(kind);
+      added++;
+    }
+    if (added > 0) {
+      this.triggerToast(
+        added > 1 ? `${added}× STREAK BOOSTS READY!` : 'STREAK BOOST READY!',
+        'gold',
+      );
+      this.pushHud(true);
+    }
+    return added;
+  }
+
   public spendCoins(amount: number): boolean {
     const safe = Math.max(0, Math.floor(amount));
     if (safe <= 0 || this.bankedCoins < safe) return false;

@@ -5,6 +5,7 @@ import {
   Crown,
   Flag,
   Link2,
+  LogIn,
   LogOut,
   Play,
   Users,
@@ -19,6 +20,9 @@ interface RaceLobbyModalProps {
   initialJoinCode: string;
   connecting: boolean;
   error: string | null;
+  needsAuth?: boolean;
+  transport?: 'ws' | 'cloud' | null;
+  onRequestSignIn?: () => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onToggleReady: (ready: boolean) => void;
@@ -35,6 +39,9 @@ export function RaceLobbyModal({
   initialJoinCode,
   connecting,
   error,
+  needsAuth,
+  transport,
+  onRequestSignIn,
   onCreateRoom,
   onJoinRoom,
   onToggleReady,
@@ -116,8 +123,24 @@ export function RaceLobbyModal({
 
         <div className="p-5">
           {error && (
-            <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3.5 py-2.5 text-xs font-medium text-rose-200">
-              {error}
+            <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3.5 py-2.5 text-xs font-medium text-rose-200 space-y-2.5">
+              <div>{error}</div>
+              {needsAuth && onRequestSignIn && (
+                <button
+                  type="button"
+                  onClick={onRequestSignIn}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-400 transition-colors cursor-pointer"
+                >
+                  <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sign in with Google
+                </button>
+              )}
+            </div>
+          )}
+          {room && transport === 'cloud' && (
+            <div className="mb-3 flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300/90">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
+              Cloud room synced live across devices
             </div>
           )}
 

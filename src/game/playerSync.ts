@@ -10,6 +10,13 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { CHARACTER_SKINS, loadSkinSaveState, SkinId } from './skins';
 
+import {
+  sanitizePowerUpStash,
+  sanitizeStreakDate,
+  sanitizeStreakDay,
+} from './loginStreak';
+import type { PowerUpKind } from './CampusRunnerEngine';
+
 const PLAYERS_COLLECTION = 'players';
 const VALID_SKIN_IDS = new Set<SkinId>(CHARACTER_SKINS.map((s) => s.id));
 const MAX_DISPLAY_NAME_LEN = 60;
@@ -25,6 +32,9 @@ export interface PlayerProgress {
   unlockedSkins: SkinId[];
   selectedSkin: SkinId;
   runsPlayed: number;
+  loginStreakDay?: number;
+  lastLoginRewardDate?: string | null;
+  streakPowerUps?: PowerUpKind[];
 }
 
 function clampInt(val: number, min: number, max: number): number {
@@ -97,6 +107,9 @@ export async function loadOrCreatePlayerProfile(user: User): Promise<PlayerProgr
     const bestScore = clampInt(Number(data.bestScore) || 0, 0, MAX_SCORE);
     const bankedCoins = clampInt(Number(data.bankedCoins) || 0, 0, MAX_COINS);
     const runsPlayed = clampInt(Number(data.runsPlayed) || 0, 0, MAX_RUNS);
+    const loginStreakDay = sanitizeStreakDay(data.loginStreakDay);
+    const lastLoginRewardDate = sanitizeStreakDate(data.lastLoginRewardDate);
+    const streakPowerUps = sanitizePowerUpStash(data.streakPowerUps);
 
     // Sync display name/photo only when changed to avoid unnecessary writes
     if (data.displayName !== displayName || data.photoURL !== photoURL) {
@@ -111,7 +124,16 @@ export async function loadOrCreatePlayerProfile(user: User): Promise<PlayerProgr
       }
     }
 
-    return { bestScore, bankedCoins, unlockedSkins, selectedSkin, runsPlayed };
+    return {
+      bestScore,
+      bankedCoins,
+      unlockedSkins,
+      selectedSkin,
+      runsPlayed,
+      loginStreakDay,
+      lastLoginRewardDate,
+      streakPowerUps,
+    };
   }
 
   // First-time sign-in: seed with any existing local progress so player keeps their work
@@ -130,6 +152,9 @@ export async function loadOrCreatePlayerProfile(user: User): Promise<PlayerProgr
     unlockedSkins,
     selectedSkin,
     runsPlayed: 0,
+    loginStreakDay: 0,
+    lastLoginRewardDate: '',
+    streakPowerUps: [],
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -146,6 +171,9 @@ export async function loadOrCreatePlayerProfile(user: User): Promise<PlayerProgr
     unlockedSkins,
     selectedSkin,
     runsPlayed: 0,
+    loginStreakDay: 0,
+    lastLoginRewardDate: null,
+    streakPowerUps: [],
   };
 }
 
@@ -184,6 +212,47 @@ export async function saveSkinStateToCloud(
       bankedCoins: clampInt(bankedCoins, 0, MAX_COINS),
       unlockedSkins: cleanUnlocked,
       selectedSkin: cleanSelected,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveLoginStreakClaimToCloud(
+  uid: string,
+  bankedCoins: number,
+  streakDay: number,
+  claimDate: string,
+  powerUpStash: PowerUpKind[],
+): Promise<void> {
+  const path = `${PLAYERS_COLLECTION}/${uid}`;
+  const ref = doc(db, PLAYERS_COLLECTION, uid);
+  const cleanDate = sanitizeStreakDate(claimDate);
+  if (!cleanDate) return;
+
+  try {
+    await updateDoc(ref, {
+      bankedCoins: clampInt(bankedCoins, 0, MAX_COINS),
+      loginStreakDay: clampInt(streakDay, 1, 7),
+      lastLoginRewardDate: cleanDate,
+      streakPowerUps: sanitizePowerUpStash(powerUpStash),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveStreakPowerUpStashToCloud(
+  uid: string,
+  powerUpStash: PowerUpKind[],
+): Promise<void> {
+  const path = `${PLAYERS_COLLECTION}/${uid}`;
+  const ref = doc(db, PLAYERS_COLLECTION, uid);
+  try {
+    await updateDoc(ref, {
+      streakPowerUps: sanitizePowerUpStash(powerUpStash),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

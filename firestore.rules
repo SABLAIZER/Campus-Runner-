@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 8 && code.matches('^[A-Z0-9]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -43,6 +47,12 @@ service cloud.firestore {
         && skins.hasOnly(['default', 'lab_coat', 'sports_kit', 'engineering', 'kente_grad', 'ama', 'kwame', 'efua', 'kofi']);
     }
 
+    function isValidStreakPowerUps(items) {
+      return items is list
+        && items.size() <= 12
+        && (items.size() == 0 || (items[0] is string && items.hasOnly(['speed', 'magnet', 'freeze'])));
+    }
+
     function isValidPlayerProfile(data, userId) {
       return data.keys().hasAll([
           'uid',
@@ -65,6 +75,9 @@ service cloud.firestore {
           'unlockedSkins',
           'selectedSkin',
           'runsPlayed',
+          'loginStreakDay',
+          'lastLoginRewardDate',
+          'streakPowerUps',
           'createdAt',
           'updatedAt'
         ])
@@ -92,13 +105,15 @@ service cloud.firestore {
         && data.runsPlayed is int
         && data.runsPlayed >= 0
         && data.runsPlayed <= 1000000
+        && (!('loginStreakDay' in data) || (data.loginStreakDay is int && data.loginStreakDay >= 0 && data.loginStreakDay <= 7))
+        && (!('lastLoginRewardDate' in data) || (data.lastLoginRewardDate is string && data.lastLoginRewardDate.size() <= 10 && data.lastLoginRewardDate.matches('^(|\\d{4}-\\d{2}-\\d{2})$')))
+        && (!('streakPowerUps' in data) || isValidStreakPowerUps(data.streakPowerUps))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    // ---- Player Progress & Skin Inventory ----
+    // ---- Player Progress, Skin Inventory & 7-Day Streak ----
     match /players/{userId} {
-      // Owner-only single-document read; no list scraping allowed
       allow get: if isSignedIn() && isValidId(userId) && isVerifiedOwner(userId);
       allow list: if false;
 
@@ -133,6 +148,26 @@ service cloud.firestore {
           // Action 3: Sync display profile metadata
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          )
+          ||
+          // Action 4: Claim daily 7-day login streak bonus (max +600 coins, once per UTC date)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['bankedCoins', 'loginStreakDay', 'lastLoginRewardDate', 'streakPowerUps', 'updatedAt'])
+            && incoming().bankedCoins >= existing().bankedCoins
+            && incoming().bankedCoins <= existing().bankedCoins + 600
+            && 'loginStreakDay' in incoming()
+            && incoming().loginStreakDay >= 1
+            && incoming().loginStreakDay <= 7
+            && 'lastLoginRewardDate' in incoming()
+            && incoming().lastLoginRewardDate.size() == 10
+            && incoming().lastLoginRewardDate != existing().get('lastLoginRewardDate', '')
+          )
+          ||
+          // Action 5: Consume stashed streak power-ups when starting a run
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['streakPowerUps', 'updatedAt'])
+            && 'streakPowerUps' in incoming()
+            && incoming().streakPowerUps.size() <= existing().get('streakPowerUps', []).size()
           )
         );
 
@@ -177,7 +212,6 @@ service cloud.firestore {
     }
 
     match /leaderboard/{userId} {
-      // Public non-PII read (only displays displayName, optional photoURL, bestScore, selectedSkin)
       allow get: if isValidId(userId) && resource.data.bestScore >= 0;
       allow list: if resource.data.bestScore >= 0;
 
@@ -203,6 +237,219 @@ service cloud.firestore {
         ]);
 
       allow delete: if false;
+    }
+
+    // ---- Real-Time Multiplayer Race Rooms (Firestore fallback for static hosts like Vercel) ----
+    function isValidRaceRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'code',
+          'hostId',
+          'status',
+          'seed',
+          'countdownEndsAt',
+          'startedAt',
+          'winnerId',
+          'maxPlayers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'hostId',
+          'status',
+          'seed',
+          'countdownEndsAt',
+          'startedAt',
+          'winnerId',
+          'maxPlayers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.code is string
+        && data.code == roomCode
+        && isValidRoomCode(data.code)
+        && data.hostId is string
+        && isValidId(data.hostId)
+        && data.status is string
+        && data.status in ['lobby', 'countdown', 'racing', 'finished']
+        && data.seed is int
+        && data.seed >= 1
+        && data.seed <= 2147483647
+        && (data.countdownEndsAt == null || (data.countdownEndsAt is int && data.countdownEndsAt >= 0))
+        && (data.startedAt == null || (data.startedAt is int && data.startedAt >= 0))
+        && (data.winnerId == null || (data.winnerId is string && isValidId(data.winnerId)))
+        && data.maxPlayers is int
+        && data.maxPlayers == 4
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRacePlayer(data, playerId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'skin',
+          'ready',
+          'connected',
+          'alive',
+          'hearts',
+          'score',
+          'coins',
+          'distance',
+          'placement',
+          'eliminatedAt',
+          'x',
+          'y',
+          'sliding',
+          'powerUp',
+          'powerUpSeq',
+          'hitSeq',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'skin',
+          'ready',
+          'connected',
+          'alive',
+          'hearts',
+          'score',
+          'coins',
+          'distance',
+          'placement',
+          'eliminatedAt',
+          'x',
+          'y',
+          'sliding',
+          'powerUp',
+          'powerUpSeq',
+          'hitSeq',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == playerId
+        && data.id == request.auth.uid
+        && isValidId(data.id)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 24
+        && isValidSkinId(data.skin)
+        && data.ready is bool
+        && data.connected is bool
+        && data.alive is bool
+        && data.hearts is int
+        && data.hearts >= 0
+        && data.hearts <= 3
+        && data.score is int
+        && data.score >= 0
+        && data.score <= 10000000
+        && data.coins is int
+        && data.coins >= 0
+        && data.coins <= 100000
+        && data.distance is number
+        && data.distance >= 0
+        && data.distance <= 1000000
+        && (data.placement == null || (data.placement is int && data.placement >= 1 && data.placement <= 4))
+        && (data.eliminatedAt == null || (data.eliminatedAt is int && data.eliminatedAt >= 0))
+        && data.x is number
+        && data.x >= -8
+        && data.x <= 8
+        && data.y is number
+        && data.y >= 0
+        && data.y <= 8
+        && data.sliding is bool
+        && (data.powerUp == null || (data.powerUp is string && data.powerUp in ['speed', 'magnet', 'freeze']))
+        && data.powerUpSeq is int
+        && data.powerUpSeq >= 0
+        && data.powerUpSeq <= 100000
+        && data.hitSeq is int
+        && data.hitSeq >= 0
+        && data.hitSeq <= 100000
+        && data.updatedAt is timestamp;
+    }
+
+    match /raceRooms/{roomCode} {
+      // Get by exact room code only; listing rooms is disallowed
+      allow get: if isSignedIn() && isValidRoomCode(roomCode);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && request.auth.token.email_verified == true
+        && isValidRoomCode(roomCode)
+        && isValidRaceRoom(incoming(), roomCode)
+        && incoming().hostId == request.auth.uid
+        && incoming().status == 'lobby'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && request.auth.token.email_verified == true
+        && isValidRoomCode(roomCode)
+        && isValidRaceRoom(incoming(), roomCode)
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Host controls room transitions and rematches
+          (
+            existing().hostId == request.auth.uid
+            && incoming().hostId == existing().hostId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'seed', 'countdownEndsAt', 'startedAt', 'winnerId', 'updatedAt'])
+          )
+          ||
+          // Any active participant in the room may finalize race or claim host after host disconnects
+          (
+            exists(/databases/$(database)/documents/raceRooms/$(roomCode)/players/$(request.auth.uid))
+            && (
+              (
+                incoming().hostId == existing().hostId
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'startedAt', 'winnerId', 'updatedAt'])
+                && incoming().status in ['racing', 'finished']
+              )
+              ||
+              (
+                incoming().hostId == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly(['hostId', 'status', 'countdownEndsAt', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+
+      match /players/{playerId} {
+        allow get: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/raceRooms/$(roomCode));
+
+        allow list: if isSignedIn()
+          && exists(/databases/$(database)/documents/raceRooms/$(roomCode));
+
+        allow create: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && isVerifiedOwner(playerId)
+          && exists(/databases/$(database)/documents/raceRooms/$(roomCode))
+          && isValidRacePlayer(incoming(), playerId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && isVerifiedOwner(playerId)
+          && exists(/databases/$(database)/documents/raceRooms/$(roomCode))
+          && isValidRacePlayer(incoming(), playerId)
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isSignedIn()
+          && isValidRoomCode(roomCode)
+          && isValidId(playerId)
+          && isVerifiedOwner(playerId)
+          && exists(/databases/$(database)/documents/raceRooms/$(roomCode));
+      }
     }
   }
 }

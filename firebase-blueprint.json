@@ -2,7 +2,7 @@
   "entities": {
     "PlayerProfile": {
       "title": "PlayerProfile",
-      "description": "Stores a signed-in player's non-PII campus runner display details, high score, banked coins, and unlocked character skins.",
+      "description": "Stores a signed-in player's non-PII campus runner display details, high score, banked coins, unlocked character skins, and optional 7-day login streak state.",
       "type": "object",
       "properties": {
         "uid": {
@@ -44,6 +44,20 @@
         "runsPlayed": {
           "type": "integer",
           "description": "Total completed runs recorded for the player."
+        },
+        "loginStreakDay": {
+          "type": "integer",
+          "description": "Optional current 7-day login streak day (0 before first claim, 1 to 7 after claiming)."
+        },
+        "lastLoginRewardDate": {
+          "type": "string",
+          "description": "Optional UTC YYYY-MM-DD date string when the daily login streak reward was last claimed.",
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "streakPowerUps": {
+          "type": "array",
+          "description": "Optional bounded stash of rare power-ups earned from the 7-day login streak calendar (0 to 12 items)."
         },
         "createdAt": {
           "type": "string",
@@ -116,6 +130,136 @@
         "selectedSkin",
         "updatedAt"
       ]
+    },
+    "RaceRoom": {
+      "title": "RaceRoom",
+      "description": "Live multiplayer race room used automatically whenever a direct WebSocket race server is unavailable.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Unique room code shared with friends.",
+          "minLength": 4,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room host.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Current room phase.",
+          "enum": ["lobby", "countdown", "racing", "finished"]
+        },
+        "seed": {
+          "type": "integer",
+          "description": "Shared deterministic track seed so every racer faces identical obstacles."
+        },
+        "countdownEndsAt": {
+          "type": "integer",
+          "description": "Optional epoch ms timestamp when the synchronized race countdown completes."
+        },
+        "startedAt": {
+          "type": "integer",
+          "description": "Optional epoch ms timestamp when the race began."
+        },
+        "winnerId": {
+          "type": "string",
+          "description": "Optional UID of the race winner."
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Maximum players allowed in the room (4)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room state was last updated."
+        }
+      },
+      "required": [
+        "code",
+        "hostId",
+        "status",
+        "seed",
+        "countdownEndsAt",
+        "startedAt",
+        "winnerId",
+        "maxPlayers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RaceRoomPlayer": {
+      "title": "RaceRoomPlayer",
+      "description": "Per-player live state and telemetry inside a Firestore multiplayer race room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Public display name shown in the race lobby and over the runner.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "skin": {
+          "type": "string",
+          "description": "Equipped skin ID.",
+          "enum": ["default", "lab_coat", "sports_kit", "engineering", "kente_grad", "ama", "kwame", "efua", "kofi"]
+        },
+        "ready": { "type": "boolean" },
+        "connected": { "type": "boolean" },
+        "alive": { "type": "boolean" },
+        "hearts": { "type": "integer" },
+        "score": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "distance": { "type": "number" },
+        "placement": { "type": "integer" },
+        "eliminatedAt": { "type": "integer" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "sliding": { "type": "boolean" },
+        "powerUp": { "type": "string" },
+        "powerUpSeq": { "type": "integer" },
+        "hitSeq": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "skin",
+        "ready",
+        "connected",
+        "alive",
+        "hearts",
+        "score",
+        "coins",
+        "distance",
+        "placement",
+        "eliminatedAt",
+        "x",
+        "y",
+        "sliding",
+        "powerUp",
+        "powerUpSeq",
+        "hitSeq",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -123,13 +267,25 @@
       "schema": {
         "$ref": "#/entities/PlayerProfile"
       },
-      "description": "Owner-only player progress and skin inventory documents keyed by Firebase Auth UID."
+      "description": "Owner-only player progress, skin inventory, and daily streak documents keyed by Firebase Auth UID."
     },
     "/leaderboard/{userId}": {
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
       "description": "Public non-PII high-score leaderboard entries writable only by the verified owner."
+    },
+    "/raceRooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/RaceRoom"
+      },
+      "description": "Multiplayer race room metadata keyed by uppercase room code; get-by-code only, no listing."
+    },
+    "/raceRooms/{roomCode}/players/{playerId}": {
+      "schema": {
+        "$ref": "#/entities/RaceRoomPlayer"
+      },
+      "description": "Individual racer state inside a race room; each player writes only their own document."
     }
   }
 }

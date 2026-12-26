@@ -7,6 +7,7 @@ import {
   Coins,
   Crown,
   Flag,
+  Flame,
   Gift,
   Heart,
   Home,
@@ -37,6 +38,7 @@ import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoginPage } from './components/LoginPage';
+import { LoginStreakModal } from './components/LoginStreakModal';
 import { MissionsModal } from './components/MissionsModal';
 import { RaceLobbyModal } from './components/RaceLobbyModal';
 import { ScoreCardModal } from './components/ScoreCardModal';
@@ -54,7 +56,7 @@ import {
   PowerUpKind,
   RunFinishedSummary,
 } from './game/CampusRunnerEngine';
-import { RaceClient } from './game/raceClient';
+import { RaceAuthRequiredError, RaceClient, type RaceTransport } from './game/raceClient';
 import type { RaceRoomSnapshot } from './game/raceTypes';
 import {
   LeaderboardEntry,
@@ -63,9 +65,21 @@ import {
 } from './game/leaderboard';
 import {
   loadOrCreatePlayerProfile,
+  saveLoginStreakClaimToCloud,
   saveRunFinishedToCloud,
   saveSkinStateToCloud,
+  saveStreakPowerUpStashToCloud,
 } from './game/playerSync';
+import {
+  claimTodayLoginReward,
+  consumeStreakPowerUps,
+  getLoginStreakStatus,
+  loadLoginStreak,
+  LOGIN_STREAK_REWARDS,
+  mergeCloudLoginStreak,
+  type LoginStreakRewardDef,
+  type LoginStreakState,
+} from './game/loginStreak';
 import {
   AchievementsState,
   applyRunToAchievements,
@@ -169,6 +183,9 @@ function CampusRunnerApp() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [trophiesOpen, setTrophiesOpen] = useState(false);
+  const [streakOpen, setStreakOpen] = useState(false);
+  const [loginStreakState, setLoginStreakState] = useState<LoginStreakState>(() => loadLoginStreak());
+  const [lastStreakReward, setLastStreakReward] = useState<LoginStreakRewardDef | null>(null);
   const [scoreCardOpen, setScoreCardOpen] = useState(false);
   const [lastRunSummary, setLastRunSummary] = useState<RunFinishedSummary | null>(null);
   const [missionsState, setMissionsState] = useState<DailyMissionsState>(() => loadDailyMissions());
@@ -198,6 +215,8 @@ function CampusRunnerApp() {
   const [racePlayerId, setRacePlayerId] = useState<string | null>(null);
   const [raceConnecting, setRaceConnecting] = useState(false);
   const [raceError, setRaceError] = useState<string | null>(null);
+  const [raceNeedsAuth, setRaceNeedsAuth] = useState(false);
+  const [raceTransport, setRaceTransport] = useState<RaceTransport | null>(null);
   const [raceCountdownSec, setRaceCountdownSec] = useState<number | null>(null);
   const [raceLiveMap, setRaceLiveMap] = useState<
     Record<string, { score: number; distance: number; hearts: number; alive: boolean }>
@@ -363,6 +382,17 @@ function CampusRunnerApp() {
               client.sendEliminated(score, coins, distance);
             },
           });
+          const { taken, state: nextStreak } = consumeStreakPowerUps(6);
+          if (taken.length > 0) {
+            engineRef.current?.grantHeldPowerUps(taken);
+            setLoginStreakState(nextStreak);
+            const uid = auth.currentUser?.uid;
+            if (uid && !isGuestRef.current) {
+              void saveStreakPowerUpStashToCloud(uid, nextStreak.powerUpStash).catch((err) => {
+                console.error('Streak stash sync skipped:', err);
+              });
+            }
+          }
         } else if (room.status === 'finished' && prevStatus !== 'finished') {
           if (room.winnerId !== null && room.winnerId === myId) {
             const winAch = recordRaceWinAchievement();
@@ -388,9 +418,13 @@ function CampusRunnerApp() {
           },
         }));
       },
-      onError: (msg) => {
+      onError: (msg, needsAuth) => {
         setRaceError(msg);
+        setRaceNeedsAuth(Boolean(needsAuth));
         setRaceConnecting(false);
+      },
+      onTransportChange: (t) => {
+        setRaceTransport(t);
       },
     });
     raceClientRef.current = client;
@@ -461,6 +495,7 @@ function CampusRunnerApp() {
           unlockedSkins: progress.unlockedSkins,
           selectedSkin: progress.selectedSkin,
         });
+        setLoginStreakState(mergeCloudLoginStreak(progress));
         setProfileReady(true);
         engineRef.current?.setAuthLocked(false);
         if (progress.bestScore > 0) {
@@ -607,10 +642,22 @@ function CampusRunnerApp() {
     setLeaderboardOpen(false);
     setMissionsOpen(false);
     setTrophiesOpen(false);
+    setStreakOpen(false);
     setScoreCardOpen(false);
     setRaceOpen(false);
     openSkins(false);
     engineRef.current?.startGame();
+    const { taken, state: nextStreak } = consumeStreakPowerUps(6);
+    if (taken.length > 0) {
+      engineRef.current?.grantHeldPowerUps(taken);
+      setLoginStreakState(nextStreak);
+      const uid = auth.currentUser?.uid;
+      if (uid && !isGuestRef.current) {
+        void saveStreakPowerUpStashToCloud(uid, nextStreak.powerUpStash).catch((err) => {
+          console.error('Streak stash sync skipped:', err);
+        });
+      }
+    }
   };
 
   const handleHome = () => {
@@ -637,18 +684,23 @@ function CampusRunnerApp() {
     setLeaderboardOpen(false);
     setMissionsOpen(false);
     setTrophiesOpen(false);
+    setStreakOpen(false);
     setScoreCardOpen(false);
     openSkins(false);
     setRaceError(null);
+    setRaceNeedsAuth(false);
     setRaceOpen(true);
   };
 
   const handleCreateRaceRoom = async () => {
     setRaceError(null);
+    setRaceNeedsAuth(false);
     setRaceConnecting(true);
     try {
       await raceClientRef.current?.createRoom(displayName, hud.selectedSkin);
     } catch (err) {
+      const needsAuth = err instanceof RaceAuthRequiredError;
+      setRaceNeedsAuth(needsAuth);
       setRaceError(err instanceof Error ? err.message : 'Could not create race room.');
       setRaceConnecting(false);
     }
@@ -656,12 +708,44 @@ function CampusRunnerApp() {
 
   const handleJoinRaceRoom = async (code: string) => {
     setRaceError(null);
+    setRaceNeedsAuth(false);
     setRaceConnecting(true);
     try {
       await raceClientRef.current?.joinRoom(code, displayName, hud.selectedSkin);
     } catch (err) {
+      const needsAuth = err instanceof RaceAuthRequiredError;
+      setRaceNeedsAuth(needsAuth);
       setRaceError(err instanceof Error ? err.message : 'Could not join race room.');
       setRaceConnecting(false);
+    }
+  };
+
+  const handleOpenStreak = () => {
+    soundEngine.playUiOpen();
+    setLastStreakReward(null);
+    setLoginStreakState(loadLoginStreak());
+    setStreakOpen(true);
+  };
+
+  const handleClaimStreakReward = () => {
+    const result = claimTodayLoginReward();
+    if (!result.claimed || !result.reward) return;
+    setLoginStreakState(result.state);
+    setLastStreakReward(result.reward);
+    const nextBanked =
+      engineRef.current?.creditStreakCoins(result.reward.coins) ?? hud.bankedCoins + result.reward.coins;
+    soundEngine.playMissionClaim();
+    const uid = auth.currentUser?.uid;
+    if (uid && !isGuestRef.current && result.state.lastClaimDate) {
+      void saveLoginStreakClaimToCloud(
+        uid,
+        nextBanked,
+        result.state.streakDay,
+        result.state.lastClaimDate,
+        result.state.powerUpStash,
+      ).catch((err) => {
+        console.error('Login streak cloud sync skipped:', err);
+      });
     }
   };
 
@@ -1495,31 +1579,86 @@ function CampusRunnerApp() {
                 Sprint down the campus avenue. Dodge Trotros, leap potholes, slide under barriers, and outrun the angry lecturer.
               </p>
 
-              {globalLeader && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playUiOpen();
-                    setLeaderboardOpen(true);
-                  }}
-                  className="mt-4 inline-flex items-center gap-2.5 rounded-xl border border-amber-400/50 bg-slate-950/88 px-3.5 py-2 text-left shadow-lg hover:bg-slate-900 transition-colors cursor-pointer"
-                >
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-amber-400 text-slate-950">
-                    <Crown className="h-3.5 w-3.5" aria-hidden="true" />
-                  </span>
-                  <div className="leading-tight">
-                    <div className="text-[9px] font-extrabold uppercase tracking-widest text-amber-300">
-                      Global Leader · #1
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                {globalLeader && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiOpen();
+                      setLeaderboardOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2.5 rounded-xl border border-amber-400/50 bg-slate-950/88 px-3.5 py-2 text-left shadow-lg hover:bg-slate-900 transition-colors cursor-pointer"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-amber-400 text-slate-950">
+                      <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                    <div className="leading-tight">
+                      <div className="text-[9px] font-extrabold uppercase tracking-widest text-amber-300">
+                        Global Leader · #1
+                      </div>
+                      <div className="flex items-center gap-2 text-xs font-bold text-white">
+                        <span className="max-w-[140px] truncate">{globalLeader.displayName}</span>
+                        <span className="font-score text-amber-300 tabular-nums">
+                          {globalLeader.bestScore.toLocaleString()} PTS
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 text-xs font-bold text-white">
-                      <span className="max-w-[140px] truncate">{globalLeader.displayName}</span>
-                      <span className="font-score text-amber-300 tabular-nums">
-                        {globalLeader.bestScore.toLocaleString()} PTS
+                  </button>
+                )}
+
+                {(() => {
+                  const streakStatus = getLoginStreakStatus(loginStreakState);
+                  const nextDef = LOGIN_STREAK_REWARDS[streakStatus.nextClaimDay - 1];
+                  return (
+                    <button
+                      type="button"
+                      onClick={handleOpenStreak}
+                      className={`inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-left shadow-lg transition-colors cursor-pointer ${
+                        streakStatus.canClaimToday
+                          ? 'border-amber-400 bg-amber-500/20 hover:bg-amber-500/30 shadow-[0_0_20px_rgba(251,191,36,0.22)]'
+                          : 'border-emerald-400/35 bg-slate-950/88 hover:bg-slate-900'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
+                          streakStatus.canClaimToday
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
+                      >
+                        {streakStatus.canClaimToday ? (
+                          <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
                       </span>
-                    </div>
-                  </div>
-                </button>
-              )}
+                      <div className="leading-tight">
+                        <div
+                          className={`text-[9px] font-extrabold uppercase tracking-widest ${
+                            streakStatus.canClaimToday ? 'text-amber-300' : 'text-emerald-300'
+                          }`}
+                        >
+                          {streakStatus.canClaimToday ? 'Daily Bonus Ready' : '7-Day Streak'}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-white whitespace-nowrap">
+                          {streakStatus.canClaimToday ? (
+                            <>
+                              <span>Day {nextDef.day}</span>
+                              <span className="font-score text-amber-300 tabular-nums">
+                                +{nextDef.coins} Coins
+                              </span>
+                            </>
+                          ) : (
+                            <span>
+                              Day {streakStatus.completedDays} Claimed
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })()}
+              </div>
 
               {hud.bestScore > 0 && (
                 <div className="mt-2.5 font-score text-xs sm:text-sm font-semibold text-emerald-300">
@@ -2310,6 +2449,19 @@ function CampusRunnerApp() {
         />
       )}
 
+      {/* 7-DAY LOGIN STREAK BONUS CALENDAR */}
+      {isAuthenticated && streakOpen && (
+        <LoginStreakModal
+          streakState={loginStreakState}
+          lastClaimedReward={lastStreakReward}
+          onClaim={handleClaimStreakReward}
+          onClose={() => {
+            setStreakOpen(false);
+            setLastStreakReward(null);
+          }}
+        />
+      )}
+
       {/* MULTIPLAYER RACE LOBBY MODAL */}
       {isAuthenticated && raceOpen && (!raceRoom || raceRoom.status === 'lobby') && (
         <RaceLobbyModal
@@ -2318,6 +2470,12 @@ function CampusRunnerApp() {
           initialJoinCode={raceJoinCode}
           connecting={raceConnecting}
           error={raceError}
+          needsAuth={raceNeedsAuth}
+          transport={raceTransport}
+          onRequestSignIn={() => {
+            setRaceOpen(false);
+            handleRequestSignIn();
+          }}
           onCreateRoom={() => void handleCreateRaceRoom()}
           onJoinRoom={(code) => void handleJoinRaceRoom(code)}
           onToggleReady={(ready) => raceClientRef.current?.setReady(ready)}
