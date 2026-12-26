@@ -704,11 +704,20 @@ function CampusRunnerApp() {
     setRaceError(null);
     setRaceNeedsAuth(false);
     setRaceOpen(true);
-    void raceClientRef.current?.listPublicRooms();
+    void raceClientRef.current?.listPublicRooms().catch((err) => {
+      if (err instanceof RaceAuthRequiredError) {
+        setPublicRooms([]);
+      }
+    });
   };
 
   const handleRefreshPublicRooms = () => {
-    void raceClientRef.current?.listPublicRooms();
+    void raceClientRef.current?.listPublicRooms().catch((err) => {
+      if (err instanceof RaceAuthRequiredError) {
+        setRaceNeedsAuth(true);
+        setPublicRooms([]);
+      }
+    });
   };
 
   const handleQuickMatch = async () => {

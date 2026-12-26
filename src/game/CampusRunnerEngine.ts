@@ -154,6 +154,7 @@ interface ActiveProjectile {
   lane: number;
   z: number;
   y: number;
+  windup: number;
   mesh: THREE.Group;
   warnMesh: THREE.Mesh;
   hit: boolean;
@@ -3271,8 +3272,9 @@ export class CampusRunnerEngine {
         this.scene.add(warnMesh);
         this.projectiles.push({
           lane: attackLane,
-          z: 2.2,
+          z: 2.6,
           y: 1.15,
+          windup: 0.85,
           mesh: projMesh,
           warnMesh,
           hit: false,
@@ -3284,11 +3286,22 @@ export class CampusRunnerEngine {
       this.lecturerAttackTimer = Math.max(this.lecturerAttackTimer, 2.4);
     }
 
-    // Update Lecturer projectiles (shoot forward down -Z toward road ahead, then return briefly OR drop ahead)
+    // Update Lecturer projectiles (brief red-lane telegraph windup, then fly ahead down -Z)
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i];
-      // Fly straight ahead from lecturer past the player's plane (z: 2.2 -> -10)
-      proj.z -= dt * (isFreeze ? 9.5 : 17.5);
+      if (proj.windup > 0) {
+        proj.windup = Math.max(0, proj.windup - dt);
+        proj.mesh.position.set(
+          LANE_X[proj.lane],
+          proj.y + Math.sin(timeSec * 20) * 0.14,
+          this.lecturer.root.position.z - 0.5,
+        );
+        proj.mesh.rotation.y += dt * 7;
+        const warnMat = proj.warnMesh.material as THREE.MeshBasicMaterial;
+        warnMat.opacity = 0.24 + Math.abs(Math.sin(timeSec * 22)) * 0.34;
+        continue;
+      }
+      proj.z -= dt * (isFreeze ? 9.5 : 16.0);
       proj.mesh.position.z = proj.z;
       proj.mesh.rotation.y += dt * 11;
       proj.mesh.rotation.z = Math.sin(timeSec * 16) * 0.28;
