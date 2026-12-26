@@ -393,12 +393,18 @@ class SoundEngine {
   private currentLyric = '';
   private nowPlayingListeners = new Set<(state: NowPlayingState) => void>();
 
-  // Built-in royalty-free MP3 soundtrack player
+  // Built-in royalty-free MP3 soundtrack player (routed via Web Audio GainNode for iOS volume control!)
   private trackAudioEl: HTMLAudioElement | null = null;
   private trackAudioSrc: string | null = null;
+  private trackAudioSource: MediaElementAudioSourceNode | null = null;
+  private trackAudioGain: GainNode | null = null;
+  private trackAudioRouted = false;
 
   // Private device-local audio/video soundtrack (never uploaded or stored)
   private customAudioEl: HTMLAudioElement | null = null;
+  private customAudioSource: MediaElementAudioSourceNode | null = null;
+  private customAudioGain: GainNode | null = null;
+  private customAudioRouted = false;
   private customAudioUrl: string | null = null;
   private customAudioName: string | null = null;
   private customAudioActive = false;
@@ -439,12 +445,59 @@ class SoundEngine {
     this.noiseBuffer = buffer;
   }
 
+  private routeMediaElementToGain(
+    kind: 'track' | 'custom',
+    el: HTMLAudioElement,
+  ): GainNode | null {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    if (kind === 'track') {
+      if (this.trackAudioRouted) return this.trackAudioGain;
+      try {
+        const src = ctx.createMediaElementSource(el);
+        const gain = ctx.createGain();
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        this.trackAudioSource = src;
+        this.trackAudioGain = gain;
+        this.trackAudioRouted = true;
+        el.volume = 1;
+        return gain;
+      } catch {
+        // Fallback to native HTMLAudioElement.volume if routing fails
+        this.trackAudioRouted = false;
+        return null;
+      }
+    }
+    if (this.customAudioRouted) return this.customAudioGain;
+    try {
+      const src = ctx.createMediaElementSource(el);
+      const gain = ctx.createGain();
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      this.customAudioSource = src;
+      this.customAudioGain = gain;
+      this.customAudioRouted = true;
+      el.volume = 1;
+      return gain;
+    } catch {
+      this.customAudioRouted = false;
+      return null;
+    }
+  }
+
   private applyGainLevels(): void {
+    // Perceptual curve so lowering the slider (e.g. 50% or 20%) makes an unmistakable volume drop
+    const musicCurve =
+      this.settings.musicVolume <= 0.005 ? 0 : Math.pow(this.settings.musicVolume, 1.45);
+    const sfxCurve =
+      this.settings.sfxVolume <= 0.005 ? 0 : Math.pow(this.settings.sfxVolume, 1.3);
+
     const modeMul = this.musicMode === 'menu' ? 0.34 : 0.48;
     const htmlAudioVol =
       this.settings.muted || this.musicPaused || !this.musicActive
         ? 0
-        : clamp01(this.settings.musicVolume * (this.musicMode === 'menu' ? 0.65 : 0.92));
+        : clamp01(musicCurve * (this.musicMode === 'menu' ? 0.65 : 0.95));
 
     const shouldPlayMusic =
       this.musicActive &&
@@ -452,8 +505,17 @@ class SoundEngine {
       !this.settings.muted &&
       this.settings.musicVolume > 0.005;
 
+    const now = this.ctx?.currentTime ?? 0;
+
     if (this.customAudioEl) {
-      this.customAudioEl.volume = htmlAudioVol;
+      const customGain = this.routeMediaElementToGain('custom', this.customAudioEl);
+      if (customGain && this.ctx) {
+        customGain.gain.cancelScheduledValues(now);
+        customGain.gain.setTargetAtTime(htmlAudioVol, now, 0.015);
+        this.customAudioEl.volume = 1;
+      } else {
+        this.customAudioEl.volume = htmlAudioVol;
+      }
       if (this.customAudioActive && shouldPlayMusic) {
         if (this.customAudioEl.paused) {
           this.customAudioEl.play().catch(() => {});
@@ -467,6 +529,7 @@ class SoundEngine {
     if (!this.customAudioActive && activeTrackSrc && typeof window !== 'undefined') {
       if (!this.trackAudioEl) {
         this.trackAudioEl = new Audio();
+        this.trackAudioEl.crossOrigin = 'anonymous';
         this.trackAudioEl.loop = true;
         this.trackAudioEl.preload = 'auto';
         this.trackAudioEl.setAttribute('playsinline', '');
@@ -476,8 +539,18 @@ class SoundEngine {
         this.trackAudioSrc = activeTrackSrc;
         this.trackAudioEl.load();
       }
-      this.trackAudioEl.volume = htmlAudioVol;
+      const trackGain = this.routeMediaElementToGain('track', this.trackAudioEl);
+      if (trackGain && this.ctx) {
+        trackGain.gain.cancelScheduledValues(now);
+        trackGain.gain.setTargetAtTime(htmlAudioVol, now, 0.015);
+        this.trackAudioEl.volume = 1;
+      } else {
+        this.trackAudioEl.volume = htmlAudioVol;
+      }
       if (shouldPlayMusic) {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
         if (this.trackAudioEl.paused) {
           this.trackAudioEl.play().then(() => this.emitNowPlaying()).catch(() => {});
         }
@@ -489,8 +562,7 @@ class SoundEngine {
     }
 
     if (!this.ctx || !this.sfxGain || !this.musicGain) return;
-    const now = this.ctx.currentTime;
-    const targetSfx = this.settings.muted ? 0 : this.settings.sfxVolume;
+    const targetSfx = this.settings.muted ? 0 : sfxCurve;
     const targetMusic =
       this.customAudioActive ||
       this.isAudioTrackActive() ||
@@ -498,9 +570,11 @@ class SoundEngine {
       this.musicPaused ||
       !this.musicActive
         ? 0
-        : this.settings.musicVolume * modeMul;
-    this.sfxGain.gain.setTargetAtTime(targetSfx, now, 0.02);
-    this.musicGain.gain.setTargetAtTime(targetMusic, now, 0.06);
+        : musicCurve * modeMul;
+    this.sfxGain.gain.cancelScheduledValues(now);
+    this.sfxGain.gain.setTargetAtTime(targetSfx, now, 0.015);
+    this.musicGain.gain.cancelScheduledValues(now);
+    this.musicGain.gain.setTargetAtTime(targetMusic, now, 0.02);
   }
 
   private buildNowPlaying(): NowPlayingState {
@@ -578,6 +652,7 @@ class SoundEngine {
       muted: next > 0 && this.settings.muted && this.settings.musicVolume === 0 ? false : this.settings.muted,
     };
     saveAudioSettings(this.settings);
+    this.ensureContext(true);
     this.applyGainLevels();
   }
 
@@ -589,6 +664,7 @@ class SoundEngine {
       muted: next > 0 && this.settings.muted && this.settings.sfxVolume === 0 ? false : this.settings.muted,
     };
     saveAudioSettings(this.settings);
+    this.ensureContext(true);
     this.applyGainLevels();
     this.emitNowPlaying();
   }
