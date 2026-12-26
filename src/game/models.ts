@@ -3229,9 +3229,46 @@ export function createLecturerProjectile(): THREE.Group {
 
 export function createCampusZoneLandmark(zoneIndex: number): THREE.Group {
   const group = new THREE.Group();
-  const idx = ((zoneIndex % 5) + 5) % 5;
+  const idx = ((zoneIndex % 6) + 6) % 6;
 
   if (idx === 0) {
+    // Accra Technical University — Twin Navy Technical Pillars with Amber Ring & Golden Spire
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 1.0, 2.2),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.78 }),
+    );
+    plinth.position.y = 0.5;
+    group.add(plinth);
+    const leftPillar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.65, 5.2, 0.9),
+      new THREE.MeshStandardMaterial({ color: 0x172554, roughness: 0.45, metalness: 0.35 }),
+    );
+    leftPillar.position.set(-0.68, 3.6, 0);
+    leftPillar.castShadow = true;
+    group.add(leftPillar);
+    const rightPillar = leftPillar.clone();
+    rightPillar.position.set(0.68, 3.6, 0);
+    group.add(rightPillar);
+    const crossBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 0.55, 1.05),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.55, metalness: 0.55, roughness: 0.3 }),
+    );
+    crossBeam.position.y = 5.4;
+    group.add(crossBeam);
+    const techRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.72, 0.14, 10, 18),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.8, metalness: 0.7, roughness: 0.2 }),
+    );
+    techRing.position.y = 3.55;
+    techRing.rotation.y = Math.PI / 2;
+    group.add(techRing);
+    const apex = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.58, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.6, metalness: 0.65, roughness: 0.25 }),
+    );
+    apex.position.y = 6.55;
+    group.add(apex);
+  } else if (idx === 1) {
     // University of Ghana — Golden Clock Tower / Balme Dome accent
     const base = new THREE.Mesh(
       new THREE.BoxGeometry(2.2, 1.4, 2.2),
@@ -3260,7 +3297,7 @@ export function createCampusZoneLandmark(zoneIndex: number): THREE.Group {
     roof.rotation.y = Math.PI / 4;
     roof.position.y = 7.3;
     group.add(roof);
-  } else if (idx === 1) {
+  } else if (idx === 2) {
     // KNUST — Giant Engineering Golden Gear Monument
     const ped = new THREE.Mesh(
       new THREE.BoxGeometry(2.0, 1.8, 2.0),
@@ -3283,7 +3320,7 @@ export function createCampusZoneLandmark(zoneIndex: number): THREE.Group {
     inner.rotation.z = Math.PI / 2;
     inner.position.y = 3.55;
     group.add(inner);
-  } else if (idx === 2) {
+  } else if (idx === 3) {
     // UCC — Coastal Lighthouse Tower (terracotta & cream stripes)
     const body = new THREE.Mesh(
       new THREE.CylinderGeometry(0.68, 1.15, 6.2, 14),
@@ -3310,7 +3347,7 @@ export function createCampusZoneLandmark(zoneIndex: number): THREE.Group {
     );
     cap.position.y = 7.45;
     group.add(cap);
-  } else if (idx === 3) {
+  } else if (idx === 4) {
     // Ashesi — Modernist Red & Sandstone Courtyard Sculpture
     const plinth = new THREE.Mesh(
       new THREE.CylinderGeometry(1.3, 1.5, 0.8, 8),

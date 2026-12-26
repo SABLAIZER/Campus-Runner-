@@ -361,6 +361,16 @@ const CAMPUS_ZONES: {
   rightSub: string;
 }[] = [
   {
+    name: 'Accra Technical University',
+    bg: '#172554',
+    accent: '#f59e0b',
+    pillar: 0x172554,
+    leftHall: 'ATU ENGINEERING',
+    leftSub: 'TECHNICAL FACULTY',
+    rightHall: 'ATU ADMINISTRATION',
+    rightSub: 'ACCRA CAMPUS BLOCK',
+  },
+  {
     name: 'University of Ghana',
     bg: '#1e3a8a',
     accent: '#facc15',
@@ -673,7 +683,7 @@ export class CampusRunnerEngine {
   private bossHitsTakenThisFight = 0;
   private runBossesDefeated = 0;
   private runFlawlessBossKos = 0;
-  private nextBossAt = 60;
+  private nextBossAt = 120;
   private bossDodgedCount = 0;
   private bossLane = 1;
   private bossLaneTimer = 1.4;
@@ -2047,7 +2057,7 @@ export class CampusRunnerEngine {
     this.bossHitsTakenThisFight = 0;
     this.runBossesDefeated = 0;
     this.runFlawlessBossKos = 0;
-    this.nextBossAt = 60;
+    this.nextBossAt = 120;
     this.bossDodgedCount = 0;
     this.bossLane = 1;
     this.bossLaneTimer = 1.4;
