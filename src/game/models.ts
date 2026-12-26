@@ -140,6 +140,16 @@ export function createPlayerRig(
       pack: 0x27272a,
       packTrim: 0xeab308,
     },
+    boss_hunter: {
+      torso: 0x991b1b,
+      trim: 0xfacc15,
+      sleeve: 0x18181b,
+      pants: 0x1c1917,
+      shoe: 0x991b1b,
+      sole: 0xfacc15,
+      pack: 0x450a0a,
+      packTrim: 0xfacc15,
+    },
     ama: {
       torso: 0xf59e0b,
       trim: 0xfef3c7,
@@ -428,6 +438,40 @@ export function createPlayerRig(
       stripeG.position.set(sx, 0.46, -0.175);
       body.add(stripeG);
     }
+  } else if (outfitVisualId === 'boss_hunter') {
+    // Crimson & gold Dean Slayer armored collar, shoulder pauldrons & flowing back cape
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.65, roughness: 0.25 });
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.038, 10, 22), goldMat);
+    collar.rotation.x = Math.PI / 2 - 0.12;
+    collar.position.set(0, 0.61, 0);
+    body.add(collar);
+
+    for (const sx of [-0.28, 0.28]) {
+      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), torsoMat);
+      pauldron.scale.set(1.25, 0.72, 1.0);
+      pauldron.position.set(sx, 0.55, 0);
+      pauldron.castShadow = true;
+      body.add(pauldron);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 8, 16), goldMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(sx, 0.51, 0);
+      body.add(rim);
+    }
+
+    const capeMat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      roughness: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const cape = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.66, 0.035), capeMat);
+    cape.position.set(0, 0.28, 0.22);
+    cape.rotation.x = 0.14;
+    cape.castShadow = true;
+    body.add(cape);
+
+    const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), goldMat);
+    emblem.position.set(0, 0.44, -0.2);
+    body.add(emblem);
   } else if (outfitVisualId === 'ama') {
     // Cropped amber varsity jacket over cream tee + pleated teal skirt
     const cropTee = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.22, 0.14, 20), undershirtMat);
@@ -1032,6 +1076,24 @@ export function createPlayerRig(
     const tassel = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.16, 6, 10), tasselMat);
     tassel.position.set(0.21, 0.45, -0.14);
     head.add(tassel);
+  } else if (resolvedOutfit === 'boss_hunter') {
+    const crownGold = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.35,
+      metalness: 0.72,
+      roughness: 0.22,
+    });
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.025, 10, 24), crownGold);
+    band.rotation.x = Math.PI / 2 - 0.12;
+    band.position.set(0, 0.39, 0);
+    head.add(band);
+    for (const ax of [-0.12, 0, 0.12]) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.04, ax === 0 ? 0.14 : 0.1, 6), crownGold);
+      spike.position.set(ax, ax === 0 ? 0.49 : 0.465, -0.22);
+      spike.rotation.x = -0.18;
+      head.add(spike);
+    }
   }
 
   // 4. Smooth Capsule Arms with Shoulder Spheres & Rounded Hands
@@ -3105,6 +3167,13 @@ export function createHoverboardMesh(): THREE.Group {
     group.add(fin);
   }
 
+  group.userData = {
+    deckMat,
+    stripeMat,
+    glowMat,
+    finMat,
+  };
+
   return group;
 }
 
@@ -3289,4 +3358,105 @@ export function createCampusZoneLandmark(zoneIndex: number): THREE.Group {
   return group;
 }
 
+export function createCounterOrbMesh(): THREE.Group {
+  const group = new THREE.Group();
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.9,
+    metalness: 0.2,
+    roughness: 0.15,
+  });
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 1), coreMat);
+  group.add(core);
 
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.055, 8, 24), ringMat);
+  group.add(ring);
+
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.045, 8, 24), ringMat);
+  ring2.rotation.x = Math.PI / 2;
+  group.add(ring2);
+  return group;
+}
+
+export function createFinishLineArch(): THREE.Group {
+  const group = new THREE.Group();
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    metalness: 0.55,
+    roughness: 0.3,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.5,
+    metalness: 0.6,
+    roughness: 0.25,
+  });
+
+  for (const px of [-4.7, 4.7]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 6.2, 12), postMat);
+    post.position.set(px, 3.1, 0);
+    post.castShadow = true;
+    group.add(post);
+
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), goldMat);
+    cap.position.set(px, 6.35, 0);
+    group.add(cap);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const sq = 32;
+    for (let y = 0; y < 128; y += sq) {
+      for (let x = 0; x < 512; x += sq) {
+        const isBlack = ((x / sq) + (y / sq)) % 2 === 0;
+        ctx.fillStyle = isBlack ? '#09090b' : '#f8fafc';
+        ctx.fillRect(x, y, sq, sq);
+      }
+    }
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    ctx.fillRect(126, 26, 260, 76);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(126, 26, 260, 76);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 44px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('FINISH', 256, 66);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const bannerMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: 0.35,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 0.28,
+  });
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.8, 0.34), bannerMat);
+  banner.position.set(0, 5.4, 0);
+  banner.castShadow = true;
+  group.add(banner);
+
+  const stripTex = new THREE.CanvasTexture(canvas);
+  stripTex.colorSpace = THREE.SRGBColorSpace;
+  const strip = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.6, 1.5),
+    new THREE.MeshBasicMaterial({ map: stripTex, transparent: true, opacity: 0.94, depthWrite: false }),
+  );
+  strip.rotation.x = -Math.PI / 2;
+  strip.position.set(0, 0.035, 0);
+  group.add(strip);
+
+  return group;
+}

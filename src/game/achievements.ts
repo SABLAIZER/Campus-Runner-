@@ -10,7 +10,9 @@ export type AchievementMetric =
   | 'bestCombo'
   | 'bestScore'
   | 'raceWins'
-  | 'totalPowerUps';
+  | 'totalPowerUps'
+  | 'bossesDefeated'
+  | 'flawlessBossKos';
 
 export interface AchievementDef {
   id: string;
@@ -35,6 +37,8 @@ export interface CareerStats {
   bestCombo: number;
   bestScore: number;
   raceWins: number;
+  bossesDefeated: number;
+  flawlessBossKos: number;
 }
 
 export interface AchievementsState {
@@ -51,6 +55,8 @@ export interface RunAchievementInput {
   trotrosDodged: number;
   obstaclesDodged: number;
   giftsOpened: number;
+  bossesDefeated?: number;
+  flawlessBossKos?: number;
 }
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -195,6 +201,33 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     target: 1,
     reward: 200,
   },
+  {
+    id: 'boss_ko_1',
+    title: 'First KO',
+    description: 'Knock out the Lecturer in a Boss Face-Off',
+    tier: 'silver',
+    metric: 'bossesDefeated',
+    target: 1,
+    reward: 220,
+  },
+  {
+    id: 'boss_ko_3',
+    title: 'Exam Crusher',
+    description: 'Knock out the Lecturer 3 times',
+    tier: 'gold',
+    metric: 'bossesDefeated',
+    target: 3,
+    reward: 380,
+  },
+  {
+    id: 'boss_flawless',
+    title: "Dean's Nightmare",
+    description: 'KO the Lecturer without taking a single hit',
+    tier: 'platinum',
+    metric: 'flawlessBossKos',
+    target: 1,
+    reward: 500,
+  },
 ];
 
 const ACHIEVEMENTS_KEY = 'campus_runner_achievements_v1';
@@ -211,6 +244,8 @@ const EMPTY_STATS: CareerStats = {
   bestCombo: 0,
   bestScore: 0,
   raceWins: 0,
+  bossesDefeated: 0,
+  flawlessBossKos: 0,
 };
 
 function safeInt(v: unknown): number {
@@ -241,6 +276,8 @@ export function loadAchievements(): AchievementsState {
         bestCombo: safeInt(s.bestCombo),
         bestScore: safeInt(s.bestScore),
         raceWins: safeInt(s.raceWins),
+        bossesDefeated: safeInt(s.bossesDefeated),
+        flawlessBossKos: safeInt(s.flawlessBossKos),
       },
       claimedIds: Array.from(new Set(claimedIds)),
     };
@@ -285,6 +322,8 @@ export function applyRunToAchievements(input: RunAchievementInput): {
     bestCombo: Math.max(prev.stats.bestCombo, safeInt(input.maxCombo)),
     bestScore: Math.max(prev.stats.bestScore, safeInt(input.score)),
     raceWins: prev.stats.raceWins,
+    bossesDefeated: prev.stats.bossesDefeated + safeInt(input.bossesDefeated),
+    flawlessBossKos: prev.stats.flawlessBossKos + safeInt(input.flawlessBossKos),
   };
 
   const newlyUnlocked = ACHIEVEMENTS.filter((def) => {

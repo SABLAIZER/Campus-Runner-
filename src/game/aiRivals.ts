@@ -22,6 +22,37 @@ const POWER_UPS: Exclude<RacePowerUpKind, null>[] = [
 
 const LANE_X = [-2.55, 0, 2.55];
 
+export type AiDifficulty = 'chill' | 'pro' | 'chaos';
+export type RaceModeKind = 'endless' | 'sprint_1200' | 'sprint_2200';
+
+export const RIVAL_OVERTAKE_LINES = [
+  'See you at the hall!',
+  'Too slow, fresher!',
+  'Catch this dust!',
+  'GPA & speed, baby!',
+  'My Trotro leaves now!',
+];
+
+export const PLAYER_OVERTAKE_LINES = [
+  'Nooo, wait up!',
+  'Hey, slow down!',
+  'Okay I see you!',
+  'Not letting you win!',
+  'Rematch loading!',
+];
+
+export const RIVAL_POWERUP_LINES = [
+  'Boost mode ON!',
+  'Power-up locked!',
+  'Watch me fly!',
+];
+
+export function getTargetDistanceForMode(mode: RaceModeKind): number | null {
+  if (mode === 'sprint_1200') return 1200;
+  if (mode === 'sprint_2200') return 2200;
+  return null;
+}
+
 export interface AiRivalState {
   id: string;
   name: string;
@@ -49,12 +80,19 @@ export interface AiRivalState {
   skill: number;
 }
 
-export function createAiRivals(count: number, excludeSkin?: SkinId): AiRivalState[] {
+export function createAiRivals(
+  count: number,
+  excludeSkin?: SkinId,
+  difficulty: AiDifficulty = 'pro',
+): AiRivalState[] {
   const clamped = Math.max(1, Math.min(3, Math.round(count)));
   const shuffled = [...AI_ROSTER]
     .filter((entry) => entry.skin !== excludeSkin)
     .sort(() => Math.random() - 0.5);
   const pool = shuffled.length >= clamped ? shuffled : [...AI_ROSTER];
+
+  const paceMult = difficulty === 'chill' ? 0.91 : difficulty === 'chaos' ? 1.09 : 1.0;
+  const skillBoost = difficulty === 'chill' ? -0.18 : difficulty === 'chaos' ? 0.22 : 0;
 
   return pool.slice(0, clamped).map((entry, idx) => {
     const startLane = idx % 3;
@@ -74,15 +112,15 @@ export function createAiRivals(count: number, excludeSkin?: SkinId): AiRivalStat
       slideTimer: 0,
       laneCooldown: 0.8 + Math.random() * 1.4,
       actionCooldown: 2.0 + Math.random() * 2.5,
-      hitCooldown: 12 + Math.random() * 10,
+      hitCooldown: difficulty === 'chill' ? 8 + Math.random() * 7 : difficulty === 'chaos' ? 15 + Math.random() * 12 : 12 + Math.random() * 10,
       powerUp: null,
       powerUpTimer: 0,
       powerUpSeq: 0,
       hitSeq: 0,
       eliminatedAt: null,
       placement: null,
-      pace: entry.pace * (0.96 + Math.random() * 0.08),
-      skill: entry.skill,
+      pace: entry.pace * paceMult * (0.96 + Math.random() * 0.08),
+      skill: Math.max(0.35, Math.min(1.0, entry.skill + skillBoost)),
     };
   });
 }
@@ -92,6 +130,8 @@ export function stepAiRivals(
   dt: number,
   playerDistance: number,
   elapsedSec: number,
+  difficulty: AiDifficulty = 'pro',
+  sprintTargetDistance: number | null = null,
 ): void {
   const baseSpeed = Math.min(44, 15.5 + elapsedSec * 0.24);
 
@@ -100,7 +140,9 @@ export function stepAiRivals(
 
     // Gentle rubber-banding keeps the pack tight and exciting like a real multiplayer race
     const gap = bot.distance - playerDistance;
-    const rubberBand = Math.max(0.84, Math.min(1.16, 1 - gap * 0.008));
+    const rubberMin = difficulty === 'chill' ? 0.78 : difficulty === 'chaos' ? 0.92 : 0.84;
+    const rubberMax = difficulty === 'chill' ? 1.08 : difficulty === 'chaos' ? 1.24 : 1.16;
+    const rubberBand = Math.max(rubberMin, Math.min(rubberMax, 1 - gap * 0.008));
     const powerBoost = bot.powerUp === 'speed' ? 1.18 : bot.powerUp === 'hoverboard' ? 1.07 : 1;
     const speed = baseSpeed * bot.pace * rubberBand * powerBoost;
 
@@ -114,7 +156,7 @@ export function stepAiRivals(
     // Lane weaving
     bot.laneCooldown -= dt;
     if (bot.laneCooldown <= 0) {
-      bot.laneCooldown = 1.0 + Math.random() * 1.9;
+      bot.laneCooldown = (difficulty === 'chaos' ? 0.7 : 1.0) + Math.random() * 1.9;
       const options = [0, 1, 2].filter((l) => l !== bot.lane);
       bot.lane = options[Math.floor(Math.random() * options.length)];
     }
@@ -136,11 +178,11 @@ export function stepAiRivals(
 
     bot.actionCooldown -= dt;
     if (bot.actionCooldown <= 0 && bot.jumpTimer <= 0 && bot.slideTimer <= 0) {
-      bot.actionCooldown = 1.8 + Math.random() * 2.8;
+      bot.actionCooldown = (difficulty === 'chaos' ? 1.3 : 1.8) + Math.random() * 2.5;
       const roll = Math.random();
-      if (roll < 0.5) {
+      if (roll < 0.45) {
         bot.jumpTimer = 0.58;
-      } else if (roll < 0.8) {
+      } else if (roll < 0.7) {
         bot.slideTimer = 0.65;
       } else if (!bot.powerUp) {
         bot.powerUp = POWER_UPS[Math.floor(Math.random() * POWER_UPS.length)];
@@ -158,10 +200,11 @@ export function stepAiRivals(
       }
     }
 
-    // Fair obstacle hits & eventual elimination (keeps races tense without instant wipes)
+    // Fair obstacle hits & eventual elimination (slower drain in Finish-Line Sprint so you race to the arch!)
     bot.hitCooldown -= dt;
+    const hitFloor = sprintTargetDistance !== null ? 1.4 : 1.0;
     if (bot.hitCooldown <= 0 && elapsedSec > 10) {
-      const difficultyScale = Math.max(0.55, 1.15 - elapsedSec * 0.008);
+      const difficultyScale = Math.max(0.55, 1.15 - elapsedSec * 0.008) * hitFloor;
       bot.hitCooldown = (8.5 + Math.random() * 11) * difficultyScale * (0.75 + bot.skill * 0.55);
 
       if (bot.powerUp === 'shield' || bot.powerUp === 'hoverboard') {

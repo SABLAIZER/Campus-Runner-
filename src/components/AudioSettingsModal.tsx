@@ -17,6 +17,8 @@ interface AudioSettingsModalProps {
   customAudioName?: string | null;
   onCustomFileSelect?: (file: File) => void;
   onClearCustomAudio?: () => void;
+  onScreenControls?: boolean;
+  onToggleOnScreenControls?: (enabled: boolean) => void;
 }
 
 export function AudioSettingsModal({
@@ -34,6 +36,8 @@ export function AudioSettingsModal({
   customAudioName,
   onCustomFileSelect,
   onClearCustomAudio,
+  onScreenControls = false,
+  onToggleOnScreenControls,
 }: AudioSettingsModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sfxPercent = Math.round(audio.sfxVolume * 100);
@@ -265,6 +269,26 @@ export function AudioSettingsModal({
               {audio.showLyrics ? 'On' : 'Off'}
             </button>
           </div>
+
+          {/* Optional On-Screen Steer Buttons Toggle */}
+          {onToggleOnScreenControls && (
+            <div className="flex items-center justify-between border-t border-white/10 pt-3.5">
+              <span className="text-xs font-medium text-slate-300">
+                On-screen touch steer pads
+              </span>
+              <button
+                type="button"
+                onClick={() => onToggleOnScreenControls(!onScreenControls)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  onScreenControls
+                    ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                    : 'border-white/15 bg-slate-900 text-slate-400 hover:text-white'
+                }`}
+              >
+                {onScreenControls ? 'On' : 'Off'}
+              </button>
+            </div>
+          )}
 
           {/* Mute All Row */}
           <div className="flex items-center justify-between border-t border-white/10 pt-3.5">

@@ -7,7 +7,8 @@ export type SkinId =
   | 'ama'
   | 'kwame'
   | 'efua'
-  | 'kofi';
+  | 'kofi'
+  | 'boss_hunter';
 
 export type SkinCategory = 'character' | 'outfit';
 export type SkinRarity = 'Starter' | 'Rare' | 'Epic' | 'Legendary';
@@ -142,6 +143,20 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
     swatchPrimary: '#18181b',
     swatchSecondary: '#eab308',
   },
+  {
+    id: 'boss_hunter',
+    category: 'outfit',
+    rarity: 'Legendary',
+    name: 'Dean Slayer Jacket',
+    subtitle: 'KO the Lecturer to unlock · Crimson & gold',
+    perkLabel: '+40% score · Boss reward',
+    scoreMultiplier: 1.4,
+    bonusGiftChance: 0.12,
+    badge: 'Boss KO',
+    cost: 0,
+    swatchPrimary: '#991b1b',
+    swatchSecondary: '#facc15',
+  },
 ];
 
 export type CharacterId = 'default' | 'ama' | 'kwame' | 'efua' | 'kofi';
@@ -161,12 +176,21 @@ export function isOutfitId(id: string): id is Exclude<OutfitId, 'none'> {
     id === 'lab_coat' ||
     id === 'sports_kit' ||
     id === 'engineering' ||
-    id === 'kente_grad'
+    id === 'kente_grad' ||
+    id === 'boss_hunter'
   );
 }
 
-export function isCampusOutfitId(id: string): id is 'lab_coat' | 'sports_kit' | 'engineering' | 'kente_grad' {
-  return id === 'lab_coat' || id === 'sports_kit' || id === 'engineering' || id === 'kente_grad';
+export function isCampusOutfitId(
+  id: string,
+): id is 'lab_coat' | 'sports_kit' | 'engineering' | 'kente_grad' | 'boss_hunter' {
+  return (
+    id === 'lab_coat' ||
+    id === 'sports_kit' ||
+    id === 'engineering' ||
+    id === 'kente_grad' ||
+    id === 'boss_hunter'
+  );
 }
 
 export function getSkinById(id: SkinId): CharacterSkin {

@@ -4,6 +4,10 @@ import {
   AlertTriangle,
   Award,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   CloudRain,
   Coins,
   Crown,
@@ -64,11 +68,29 @@ import {
 } from './game/CampusRunnerEngine';
 import { RaceAuthRequiredError, RaceClient, type RaceTransport } from './game/raceClient';
 import {
+  type AiDifficulty,
   type AiRivalState,
   buildAiRaceRoomSnapshot,
   createAiRivals,
+  getTargetDistanceForMode,
+  PLAYER_OVERTAKE_LINES,
+  type RaceModeKind,
+  RIVAL_OVERTAKE_LINES,
+  RIVAL_POWERUP_LINES,
   stepAiRivals,
 } from './game/aiRivals';
+import {
+  type CosmeticsSaveState,
+  HOVERBOARD_STYLES,
+  type HoverboardStyleId,
+  loadCosmeticsState,
+  PRE_RUN_BOOSTS,
+  type PreRunBoostId,
+  saveCosmeticsState,
+  TRAIL_STYLES,
+  type TrailStyleId,
+  unlockBossRewardsInCosmetics,
+} from './game/cosmetics';
 import type { PublicRaceRoomSummary, RaceRoomSnapshot } from './game/raceTypes';
 import {
   LeaderboardEntry,
@@ -125,7 +147,7 @@ import {
   SkinId,
 } from './game/skins';
 
-type LockerTab = SkinCategory | 'upgrades';
+type LockerTab = SkinCategory | 'upgrades' | 'style';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'start',
@@ -144,6 +166,9 @@ const INITIAL_HUD: HudSnapshot = {
   currentCampus: null,
   eventBanner: null,
   activeEvent: null,
+  bossFlash: null,
+  raceTargetDistance: null,
+  raceProgressMeters: 0,
   pickupToast: null,
   heldPowerUps: [],
   activePowerUps: [],
@@ -211,6 +236,10 @@ function CampusRunnerApp() {
   );
   const [newTrophyNames, setNewTrophyNames] = useState<string[]>([]);
   const [upgradesState, setUpgradesState] = useState<PowerUpUpgradeState>(() => loadPowerUpUpgrades());
+  const [cosmeticsState, setCosmeticsState] = useState<CosmeticsSaveState>(() => loadCosmeticsState());
+  const [bossFlash, setBossFlash] = useState<{ id: number; color: 'red' | 'gold' | 'cyan' } | null>(null);
+  const [rivalChatter, setRivalChatter] = useState<{ id: number; name: string; line: string } | null>(null);
+  const [closeRaceInfo, setCloseRaceInfo] = useState<{ name: string; gapMeters: number } | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [activeToast, setActiveToast] = useState<HudSnapshot['pickupToast']>(null);
 
@@ -246,6 +275,12 @@ function CampusRunnerApp() {
   const aiIntervalRef = useRef<number | null>(null);
   const aiStartTimeoutRef = useRef<number | null>(null);
   const aiBotCountRef = useRef(3);
+  const aiDifficultyRef = useRef<AiDifficulty>('pro');
+  const aiRaceModeRef = useRef<RaceModeKind>('sprint_1200');
+  const aiChatterCooldownRef = useRef(0);
+  const aiChatterIdRef = useRef(0);
+  const aiLastLeaderRef = useRef<string | null>(null);
+  const aiPowerUpSeqSeenRef = useRef<Record<string, number>>({});
   const aiSeedRef = useRef(1);
   const aiStartedAtRef = useRef(0);
   const aiPlayerStatsRef = useRef({
@@ -281,12 +316,24 @@ function CampusRunnerApp() {
         if (snapshot.pickupToast) {
           setActiveToast(snapshot.pickupToast);
         }
+        if (snapshot.bossFlash) {
+          setBossFlash(snapshot.bossFlash);
+          window.setTimeout(() => {
+            setBossFlash((prev) => (prev?.id === snapshot.bossFlash?.id ? null : prev));
+          }, 320);
+        }
       },
       () => setContextLost(true),
       () => setContextLost(false),
     );
     engine.setAuthLocked(true);
     engine.setSyncCallbacks({
+      onBossKo: () => {
+        // Unlock exclusive Boss KO outfit, hoverboard & blaze trail automatically!
+        engine.unlockSkinFree('boss_hunter');
+        const unlockedCos = unlockBossRewardsInCosmetics();
+        setCosmeticsState(unlockedCos);
+      },
       onRunFinished: (summary) => {
         setLastRunSummary(summary);
         const { state } = applyRunToDailyMissions({
@@ -309,6 +356,8 @@ function CampusRunnerApp() {
           trotrosDodged: summary.trotrosDodged,
           obstaclesDodged: summary.obstaclesDodged,
           giftsOpened: summary.giftsOpened,
+          bossesDefeated: summary.bossesDefeated,
+          flawlessBossKos: summary.flawlessBossKos,
         });
         setAchievementsState(achResult.state);
         setNewTrophyNames(achResult.newlyUnlocked.map((t) => t.title));
@@ -693,6 +742,14 @@ function CampusRunnerApp() {
     setRaceOpen(false);
     openSkins(false);
     engineRef.current?.startGame();
+    // Apply & consume any queued pre-run coin shop boosts
+    if (cosmeticsState.queuedBoosts.length > 0) {
+      const toApply = [...cosmeticsState.queuedBoosts];
+      engineRef.current?.applyPreRunBoosts(toApply);
+      const nextCos: CosmeticsSaveState = { ...cosmeticsState, queuedBoosts: [] };
+      saveCosmeticsState(nextCos);
+      setCosmeticsState(nextCos);
+    }
     const { taken, state: nextStreak } = consumeStreakPowerUps(6);
     if (taken.length > 0) {
       engineRef.current?.grantHeldPowerUps(taken);
@@ -787,7 +844,23 @@ function CampusRunnerApp() {
     }
   };
 
-  const handleStartAiRace = (botCount: number) => {
+  const pushRivalChatter = (name: string, line: string) => {
+    const now = performance.now();
+    if (now - aiChatterCooldownRef.current < 4200) return;
+    aiChatterCooldownRef.current = now;
+    aiChatterIdRef.current += 1;
+    const id = aiChatterIdRef.current;
+    setRivalChatter({ id, name, line });
+    window.setTimeout(() => {
+      setRivalChatter((prev) => (prev?.id === id ? null : prev));
+    }, 2800);
+  };
+
+  const handleStartAiRace = (
+    botCount: number,
+    difficulty: AiDifficulty = aiDifficultyRef.current,
+    raceMode: RaceModeKind = aiRaceModeRef.current,
+  ) => {
     soundEngine.unlock();
     soundEngine.playUiClick();
     if (raceRoomRef.current && !isAiRaceRef.current) {
@@ -798,10 +871,18 @@ function CampusRunnerApp() {
     const myId = 'player_local';
     const count = Math.max(1, Math.min(3, Math.round(botCount)));
     const seed = Math.max(1, Math.floor(Math.random() * 2_147_483_646));
-    const rivals = createAiRivals(count, hud.selectedSkin);
+    const rivals = createAiRivals(count, hud.selectedSkin, difficulty);
+    const targetDistance = getTargetDistanceForMode(raceMode);
 
     isAiRaceRef.current = true;
     aiBotCountRef.current = count;
+    aiDifficultyRef.current = difficulty;
+    aiRaceModeRef.current = raceMode;
+    aiLastLeaderRef.current = null;
+    aiPowerUpSeqSeenRef.current = {};
+    aiChatterCooldownRef.current = 0;
+    setRivalChatter(null);
+    setCloseRaceInfo(null);
     aiSeedRef.current = seed;
     aiRivalsRef.current = rivals;
     aiPlayerStatsRef.current = {
@@ -865,41 +946,57 @@ function CampusRunnerApp() {
       raceRoomRef.current = racingSnap;
       setRaceRoom(racingSnap);
 
-      engineRef.current?.startRace(seed, opponents, {
-        onState: (state) => {
-          aiPlayerStatsRef.current = {
-            alive: state.alive,
-            hearts: state.hearts,
-            score: state.score,
-            coins: state.coins,
-            distance: state.distance,
-            eliminatedAt: aiPlayerStatsRef.current.eliminatedAt,
-          };
-          setRaceLiveMap((prev) => ({
-            ...prev,
-            [myId]: {
-              score: state.score,
-              distance: state.distance,
-              hearts: state.hearts,
+      engineRef.current?.startRace(
+        seed,
+        opponents,
+        {
+          onState: (state) => {
+            aiPlayerStatsRef.current = {
               alive: state.alive,
-            },
-          }));
-        },
-        onEliminated: (score, coins, distance) => {
-          aiPlayerStatsRef.current = {
-            alive: false,
-            hearts: 0,
-            score,
-            coins,
-            distance,
-            eliminatedAt: Date.now(),
-          };
-          const aliveBots = aiRivalsRef.current.filter((r) => r.alive).length;
-          if (aliveBots === 0) {
+              hearts: state.hearts,
+              score: state.score,
+              coins: state.coins,
+              distance: state.distance,
+              eliminatedAt: aiPlayerStatsRef.current.eliminatedAt,
+            };
+            setRaceLiveMap((prev) => ({
+              ...prev,
+              [myId]: {
+                score: state.score,
+                distance: state.distance,
+                hearts: state.hearts,
+                alive: state.alive,
+              },
+            }));
+          },
+          onEliminated: (score, coins, distance) => {
+            aiPlayerStatsRef.current = {
+              alive: false,
+              hearts: 0,
+              score,
+              coins,
+              distance,
+              eliminatedAt: Date.now(),
+            };
+            const aliveBots = aiRivalsRef.current.filter((r) => r.alive).length;
+            if (aliveBots === 0) {
+              finishAiRace();
+            }
+          },
+          onFinish: (distance, score, coins) => {
+            aiPlayerStatsRef.current = {
+              ...aiPlayerStatsRef.current,
+              distance,
+              score,
+              coins,
+            };
+            setCloseRaceInfo(null);
+            setRivalChatter(null);
             finishAiRace();
-          }
+          },
         },
-      });
+        targetDistance,
+      );
 
       let lastTick = performance.now();
       aiIntervalRef.current = window.setInterval(() => {
@@ -909,7 +1006,14 @@ function CampusRunnerApp() {
         lastTick = now;
         const elapsedSec = (Date.now() - startedAt) / 1000;
 
-        stepAiRivals(aiRivalsRef.current, dt, aiPlayerStatsRef.current.distance, elapsedSec);
+        stepAiRivals(
+          aiRivalsRef.current,
+          dt,
+          aiPlayerStatsRef.current.distance,
+          elapsedSec,
+          difficulty,
+          targetDistance,
+        );
 
         const nextLive: Record<string, { score: number; distance: number; hearts: number; alive: boolean }> = {
           [myId]: {
@@ -919,6 +1023,10 @@ function CampusRunnerApp() {
             alive: aiPlayerStatsRef.current.alive,
           },
         };
+        let nearestBot: { name: string; gap: number } | null = null;
+        let leaderId = myId;
+        let leaderDist = aiPlayerStatsRef.current.alive ? aiPlayerStatsRef.current.distance : -1;
+
         for (const bot of aiRivalsRef.current) {
           engineRef.current?.updateRemoteRunner({
             id: bot.id,
@@ -940,13 +1048,73 @@ function CampusRunnerApp() {
             hearts: bot.hearts,
             alive: bot.alive,
           };
+
+          if (bot.alive) {
+            if (bot.distance > leaderDist) {
+              leaderDist = bot.distance;
+              leaderId = bot.id;
+            }
+            const gap = bot.distance - aiPlayerStatsRef.current.distance;
+            if (!nearestBot || Math.abs(gap) < Math.abs(nearestBot.gap)) {
+              nearestBot = { name: bot.name, gap };
+            }
+            // Power-up chatter!
+            const seenSeq = aiPowerUpSeqSeenRef.current[bot.id] ?? 0;
+            if (bot.powerUpSeq > seenSeq) {
+              aiPowerUpSeqSeenRef.current[bot.id] = bot.powerUpSeq;
+              if (Math.random() < 0.65) {
+                pushRivalChatter(
+                  bot.name,
+                  RIVAL_POWERUP_LINES[Math.floor(Math.random() * RIVAL_POWERUP_LINES.length)],
+                );
+              }
+            }
+            // Sprint finish triggered by an AI bot
+            if (targetDistance !== null && bot.distance >= targetDistance) {
+              setCloseRaceInfo(null);
+              setRivalChatter(null);
+              finishAiRace();
+              return;
+            }
+          }
         }
         setRaceLiveMap(nextLive);
+
+        // Close-race proximity badge!
+        if (aiPlayerStatsRef.current.alive && nearestBot && Math.abs(nearestBot.gap) <= 35) {
+          setCloseRaceInfo({ name: nearestBot.name, gapMeters: Math.round(nearestBot.gap) });
+        } else {
+          setCloseRaceInfo(null);
+        }
+
+        // Leader overtake chatter!
+        if (elapsedSec > 3 && aiLastLeaderRef.current && aiLastLeaderRef.current !== leaderId) {
+          if (leaderId === myId) {
+            const bot = aiRivalsRef.current.find((r) => r.id === aiLastLeaderRef.current);
+            if (bot) {
+              pushRivalChatter(
+                bot.name,
+                PLAYER_OVERTAKE_LINES[Math.floor(Math.random() * PLAYER_OVERTAKE_LINES.length)],
+              );
+            }
+          } else {
+            const bot = aiRivalsRef.current.find((r) => r.id === leaderId);
+            if (bot) {
+              pushRivalChatter(
+                bot.name,
+                RIVAL_OVERTAKE_LINES[Math.floor(Math.random() * RIVAL_OVERTAKE_LINES.length)],
+              );
+            }
+          }
+        }
+        aiLastLeaderRef.current = leaderId;
 
         const aliveCount =
           (aiPlayerStatsRef.current.alive ? 1 : 0) +
           aiRivalsRef.current.filter((r) => r.alive).length;
         if (aliveCount <= 1 && elapsedSec > 2) {
+          setCloseRaceInfo(null);
+          setRivalChatter(null);
           finishAiRace();
         }
       }, 100);
@@ -1043,10 +1211,82 @@ function CampusRunnerApp() {
 
   const handleRaceRematch = () => {
     if (isAiRaceRef.current) {
-      handleStartAiRace(aiBotCountRef.current);
+      handleStartAiRace(aiBotCountRef.current, aiDifficultyRef.current, aiRaceModeRef.current);
       return;
     }
     raceClientRef.current?.requestRematch();
+  };
+
+  const handleSelectOrBuyBoard = (boardId: HoverboardStyleId) => {
+    const def = HOVERBOARD_STYLES.find((b) => b.id === boardId);
+    if (!def) return;
+    if (cosmeticsState.unlockedBoards.includes(boardId)) {
+      const next: CosmeticsSaveState = { ...cosmeticsState, selectedBoard: boardId };
+      saveCosmeticsState(next);
+      setCosmeticsState(next);
+      engineRef.current?.setCosmetics(boardId, next.selectedTrail);
+      soundEngine.playUiClick();
+      return;
+    }
+    if (def.unlockRequirement === 'boss_ko') return;
+    const ok = engineRef.current?.spendCoins(def.cost) ?? false;
+    if (!ok) return;
+    const next: CosmeticsSaveState = {
+      ...cosmeticsState,
+      unlockedBoards: [...cosmeticsState.unlockedBoards, boardId],
+      selectedBoard: boardId,
+    };
+    saveCosmeticsState(next);
+    setCosmeticsState(next);
+    engineRef.current?.setCosmetics(boardId, next.selectedTrail);
+    soundEngine.playUnlock();
+  };
+
+  const handleSelectOrBuyTrail = (trailId: TrailStyleId) => {
+    const def = TRAIL_STYLES.find((t) => t.id === trailId);
+    if (!def) return;
+    if (cosmeticsState.unlockedTrails.includes(trailId)) {
+      const next: CosmeticsSaveState = { ...cosmeticsState, selectedTrail: trailId };
+      saveCosmeticsState(next);
+      setCosmeticsState(next);
+      engineRef.current?.setCosmetics(next.selectedBoard, trailId);
+      soundEngine.playUiClick();
+      return;
+    }
+    if (def.unlockRequirement === 'boss_ko') return;
+    const ok = engineRef.current?.spendCoins(def.cost) ?? false;
+    if (!ok) return;
+    const next: CosmeticsSaveState = {
+      ...cosmeticsState,
+      unlockedTrails: [...cosmeticsState.unlockedTrails, trailId],
+      selectedTrail: trailId,
+    };
+    saveCosmeticsState(next);
+    setCosmeticsState(next);
+    engineRef.current?.setCosmetics(next.selectedBoard, trailId);
+    soundEngine.playUnlock();
+  };
+
+  const handleBuyPreRunBoost = (boostId: PreRunBoostId) => {
+    if (cosmeticsState.queuedBoosts.includes(boostId)) return;
+    const def = PRE_RUN_BOOSTS.find((b) => b.id === boostId);
+    if (!def) return;
+    const ok = engineRef.current?.spendCoins(def.cost) ?? false;
+    if (!ok) return;
+    const next: CosmeticsSaveState = {
+      ...cosmeticsState,
+      queuedBoosts: [...cosmeticsState.queuedBoosts, boostId],
+    };
+    saveCosmeticsState(next);
+    setCosmeticsState(next);
+    soundEngine.playPowerUpPickup();
+  };
+
+  const handleToggleOnScreenControls = (enabled: boolean) => {
+    const next: CosmeticsSaveState = { ...cosmeticsState, onScreenControls: enabled };
+    saveCosmeticsState(next);
+    setCosmeticsState(next);
+    soundEngine.playUiClick();
   };
 
   const handleOpenSkinsFromGameOver = () => {
@@ -1421,13 +1661,78 @@ function CampusRunnerApp() {
         </header>
       )}
 
-      {/* Mid-Run Event Pill (Exam Rush / Night Mode / Lecturer Boss Face-Off) */}
+      {/* Boss Screen Flash Vignette */}
+      {hud.phase === 'playing' && bossFlash && (
+        <div
+          key={bossFlash.id}
+          className={`pointer-events-none fixed inset-0 z-10 transition-opacity duration-300 ${
+            bossFlash.color === 'gold'
+              ? 'bg-amber-300/25'
+              : bossFlash.color === 'cyan'
+                ? 'bg-cyan-300/20'
+                : 'bg-rose-600/28'
+          }`}
+        />
+      )}
+
+      {/* Finish-Line Sprint Progress Bar */}
+      {hud.phase === 'playing' && hud.raceTargetDistance !== null && (() => {
+        const pct = Math.max(0, Math.min(100, (hud.raceProgressMeters / hud.raceTargetDistance) * 100));
+        const left = Math.max(0, hud.raceTargetDistance - hud.raceProgressMeters);
+        return (
+          <div className="pointer-events-none fixed top-20 sm:top-24 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[250px]">
+            <div className="rounded-xl border border-cyan-400/50 bg-slate-950/90 px-3 py-1.5 shadow-lg">
+              <div className="flex items-center justify-between text-[10px] font-extrabold tracking-wide">
+                <span className="inline-flex items-center gap-1 text-cyan-300">
+                  <Flag className="h-3 w-3" aria-hidden="true" />
+                  FINISH LINE
+                </span>
+                <span className="font-score text-white tabular-nums">{left}m left</span>
+              </div>
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-amber-300 transition-[width] duration-100"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Close-Race Indicator & Rival Trash-Talk */}
+      {hud.phase === 'playing' && closeRaceInfo && raceRoom?.status === 'racing' && (
+        <div className="pointer-events-none fixed top-[128px] left-1/2 z-20 -translate-x-1/2">
+          <div className="rounded-lg border border-amber-400/60 bg-slate-950/90 px-2.5 py-1 text-[10px] font-extrabold tracking-wide text-amber-300 shadow-lg animate-pulse whitespace-nowrap">
+            {closeRaceInfo.gapMeters > 0
+              ? `${closeRaceInfo.name} +${closeRaceInfo.gapMeters}m ahead`
+              : closeRaceInfo.gapMeters < 0
+                ? `${closeRaceInfo.name} ${Math.abs(closeRaceInfo.gapMeters)}m behind`
+                : `NECK & NECK with ${closeRaceInfo.name}!`}
+          </div>
+        </div>
+      )}
+      {hud.phase === 'playing' && rivalChatter && (
+        <div
+          key={rivalChatter.id}
+          className="pointer-events-none fixed top-[160px] left-1/2 z-20 -translate-x-1/2"
+        >
+          <div className="rounded-xl border border-cyan-300/45 bg-slate-950/92 px-3 py-1.5 text-center shadow-xl whitespace-nowrap">
+            <span className="text-[10px] font-extrabold text-cyan-300 mr-1.5">{rivalChatter.name}:</span>
+            <span className="text-[11px] font-bold text-white">&ldquo;{rivalChatter.line}&rdquo;</span>
+          </div>
+        </div>
+      )}
+
+      {/* Mid-Run Event Pill (Exam Rush / Night Mode / Lecturer Boss Face-Off with HP!) */}
       {hud.phase === 'playing' && hud.activeEvent && (() => {
         const isExam = hud.activeEvent.kind === 'exam_rush';
         const isBoss = hud.activeEvent.kind === 'boss_faceoff';
         const pct = Math.max(0, Math.min(100, (hud.activeEvent.remaining / hud.activeEvent.duration) * 100));
+        const bossHp = hud.activeEvent.bossHp ?? 0;
+        const bossMaxHp = hud.activeEvent.bossMaxHp ?? 3;
         return (
-          <div className="pointer-events-none fixed top-20 sm:top-24 left-1/2 z-20 -translate-x-1/2 w-[228px] sm:w-[264px]">
+          <div className="pointer-events-none fixed top-20 sm:top-24 left-1/2 z-20 -translate-x-1/2 w-[238px] sm:w-[276px]">
             <div
               className={`rounded-xl border bg-slate-950/92 px-3.5 py-2 shadow-xl ${
                 isBoss
@@ -1456,7 +1761,26 @@ function CampusRunnerApp() {
                   {hud.activeEvent.remaining.toFixed(0)}s
                 </span>
               </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              {isBoss && (
+                <div className="mt-1.5 flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-200/80">
+                    Boss HP
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: bossMaxHp }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className={`h-2.5 w-5 rounded-sm border transition-colors ${
+                          idx < bossHp
+                            ? 'border-rose-300/70 bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)]'
+                            : 'border-white/10 bg-slate-800'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
                   className={`h-full rounded-full transition-[width] duration-100 ${
                     isBoss
@@ -2262,14 +2586,18 @@ function CampusRunnerApp() {
                         ? 'Campus Runners'
                         : lockerTab === 'outfit'
                           ? `${getCharacterById(hud.characterId).name}'s Outfits`
-                          : 'Power-Up Upgrades'}
+                          : lockerTab === 'style'
+                            ? 'Boards, Trails & Boosts'
+                            : 'Power-Up Upgrades'}
                     </h2>
                     <p className="text-xs text-slate-400">
                       {lockerTab === 'character'
                         ? 'Pick your runner — outfits stay equipped on any character'
                         : lockerTab === 'outfit'
                           ? `Dress ${getCharacterById(hud.characterId).name} in any unlocked outfit without changing character`
-                          : 'Spend coins to extend Energy Drink, Coin Magnet, and Time Freeze'}
+                          : lockerTab === 'style'
+                            ? 'Customize your Hoverboard, spark trail, or queue boosts for your next run'
+                            : 'Spend coins to extend Energy Drink, Coin Magnet, and Time Freeze'}
                     </p>
                   </div>
                 </div>
@@ -2300,6 +2628,18 @@ function CampusRunnerApp() {
                     >
                       <Shirt className="h-3.5 w-3.5" aria-hidden="true" />
                       Outfits
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLockerTab('style')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        lockerTab === 'style'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Wind className="h-3.5 w-3.5" aria-hidden="true" />
+                      Style
                     </button>
                     <button
                       type="button"
@@ -2334,7 +2674,144 @@ function CampusRunnerApp() {
                 </div>
               </div>
 
-              {lockerTab === 'upgrades' ? (
+              {lockerTab === 'style' ? (
+                <div className="mt-2.5 space-y-3 max-h-[34vh] overflow-y-auto pr-0.5">
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                      Next-Run Coin Boosts
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {PRE_RUN_BOOSTS.map((boost) => {
+                        const queued = cosmeticsState.queuedBoosts.includes(boost.id);
+                        const canBuy = hud.bankedCoins >= boost.cost;
+                        return (
+                          <div
+                            key={boost.id}
+                            className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 ${
+                              queued ? 'border-emerald-400/60 bg-emerald-950/25' : 'border-white/10 bg-slate-900/90'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white truncate">{boost.name}</div>
+                              <div className="text-[10px] text-slate-400 truncate">{boost.subtitle}</div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={queued || !canBuy}
+                              onClick={() => handleBuyPreRunBoost(boost.id)}
+                              className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold shrink-0 ${
+                                queued
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                                  : canBuy
+                                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
+                                    : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              {queued ? 'Ready' : `${boost.cost}`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                      Hoverboard Styles
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {HOVERBOARD_STYLES.map((board) => {
+                        const unlocked = cosmeticsState.unlockedBoards.includes(board.id);
+                        const selected = cosmeticsState.selectedBoard === board.id;
+                        const bossLocked = !unlocked && board.unlockRequirement === 'boss_ko';
+                        const canBuy = !bossLocked && hud.bankedCoins >= board.cost;
+                        return (
+                          <div
+                            key={board.id}
+                            className={`rounded-xl border p-2.5 flex flex-col justify-between ${
+                              selected ? 'border-cyan-400 bg-cyan-950/25' : 'border-white/10 bg-slate-900/90'
+                            }`}
+                          >
+                            <div>
+                              <div className="h-5 w-12 rounded-md border border-white/20 flex overflow-hidden mb-1.5">
+                                <span className="flex-1" style={{ backgroundColor: board.swatchPrimary }} />
+                                <span className="flex-1" style={{ backgroundColor: board.swatchSecondary }} />
+                              </div>
+                              <div className="text-xs font-bold text-white leading-tight">{board.name}</div>
+                              <div className="text-[10px] text-slate-400 leading-snug mt-0.5">{board.subtitle}</div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!unlocked && (bossLocked || !canBuy)}
+                              onClick={() => handleSelectOrBuyBoard(board.id)}
+                              className={`mt-2 w-full rounded-lg px-2 py-1.5 text-[11px] font-bold ${
+                                selected
+                                  ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-400/40'
+                                  : unlocked
+                                    ? 'bg-slate-800 text-white hover:bg-slate-700 cursor-pointer'
+                                    : bossLocked
+                                      ? 'bg-rose-950/40 text-rose-300 cursor-not-allowed'
+                                      : canBuy
+                                        ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
+                                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              {selected ? 'Equipped' : unlocked ? 'Equip' : bossLocked ? 'KO Boss' : `${board.cost}`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                      Run Spark Trails
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {TRAIL_STYLES.map((trail) => {
+                        const unlocked = cosmeticsState.unlockedTrails.includes(trail.id);
+                        const selected = cosmeticsState.selectedTrail === trail.id;
+                        const bossLocked = !unlocked && trail.unlockRequirement === 'boss_ko';
+                        const canBuy = !bossLocked && hud.bankedCoins >= trail.cost;
+                        return (
+                          <div
+                            key={trail.id}
+                            className={`rounded-xl border p-2.5 flex flex-col justify-between ${
+                              selected ? 'border-emerald-400 bg-emerald-950/25' : 'border-white/10 bg-slate-900/90'
+                            }`}
+                          >
+                            <div>
+                              <div className="h-5 w-12 rounded-md border border-white/20 flex overflow-hidden mb-1.5">
+                                <span className="flex-1" style={{ backgroundColor: trail.swatchPrimary }} />
+                                <span className="flex-1" style={{ backgroundColor: trail.swatchSecondary }} />
+                              </div>
+                              <div className="text-xs font-bold text-white leading-tight">{trail.name}</div>
+                              <div className="text-[10px] text-slate-400 leading-snug mt-0.5">{trail.subtitle}</div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!unlocked && (bossLocked || !canBuy)}
+                              onClick={() => handleSelectOrBuyTrail(trail.id)}
+                              className={`mt-2 w-full rounded-lg px-2 py-1.5 text-[11px] font-bold ${
+                                selected
+                                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                                  : unlocked
+                                    ? 'bg-slate-800 text-white hover:bg-slate-700 cursor-pointer'
+                                    : bossLocked
+                                      ? 'bg-rose-950/40 text-rose-300 cursor-not-allowed'
+                                      : canBuy
+                                        ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
+                                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              {selected ? 'Equipped' : unlocked ? 'Equip' : bossLocked ? 'KO Boss' : `${trail.cost}`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : lockerTab === 'upgrades' ? (
                 <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 max-h-[30vh] overflow-y-auto pr-0.5">
                   {([
                     {
@@ -2541,7 +3018,8 @@ function CampusRunnerApp() {
                       lockerTab === 'character'
                         ? hud.characterId === skin.id
                         : hud.outfitId === skin.id;
-                    const canAfford = hud.bankedCoins >= skin.cost;
+                    const isBossExclusive = skin.id === 'boss_hunter';
+                    const canAfford = !isBossExclusive && hud.bankedCoins >= skin.cost;
                     const isBorrowedCharFit =
                       lockerTab === 'outfit' && skin.category === 'character';
                     const displayTitle =
@@ -2589,7 +3067,7 @@ function CampusRunnerApp() {
                             ) : !isUnlocked ? (
                               <span className="inline-flex items-center gap-1 font-score text-xs font-bold text-amber-300 tabular-nums">
                                 <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-                                {skin.cost.toLocaleString()}
+                                {isBossExclusive ? 'KO Boss' : skin.cost.toLocaleString()}
                               </span>
                             ) : (
                               <span className="text-[11px] font-semibold text-slate-400">
@@ -2636,6 +3114,11 @@ function CampusRunnerApp() {
                             'Selected'
                           ) : isUnlocked ? (
                             lockerTab === 'outfit' ? 'Wear Fit' : 'Select'
+                          ) : isBossExclusive ? (
+                            <>
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                              KO Lecturer to Unlock
+                            </>
                           ) : (
                             <>
                               <Lock className="h-3 w-3" aria-hidden="true" />
@@ -2870,6 +3353,48 @@ function CampusRunnerApp() {
           </div>
         </div>
       )}
+      {/* Optional On-Screen Touch Steer Buttons (enabled in Settings) */}
+      {hud.phase === 'playing' && !hud.paused && cosmeticsState.onScreenControls && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-20 flex items-end justify-between px-4 sm:px-6">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.moveLane(-1)}
+              aria-label="Move left"
+              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/25 bg-slate-950/75 text-white active:scale-90 active:bg-emerald-500/40"
+            >
+              <ChevronLeft className="h-7 w-7" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.moveLane(1)}
+              aria-label="Move right"
+              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/25 bg-slate-950/75 text-white active:scale-90 active:bg-emerald-500/40"
+            >
+              <ChevronRight className="h-7 w-7" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.slide()}
+              aria-label="Slide"
+              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/25 bg-slate-950/75 text-amber-300 active:scale-90 active:bg-amber-500/40"
+            >
+              <ChevronDown className="h-7 w-7" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.jump()}
+              aria-label="Jump"
+              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-300/40 bg-slate-950/75 text-cyan-300 active:scale-90 active:bg-cyan-500/40"
+            >
+              <ChevronUp className="h-7 w-7" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* PAUSE & AUDIO SETTINGS MODAL */}
       {isAuthenticated && (settingsOpen || (hud.phase === 'playing' && hud.paused)) && (
         <AudioSettingsModal
@@ -2887,6 +3412,8 @@ function CampusRunnerApp() {
           customAudioName={nowPlaying.isCustom ? nowPlaying.title : null}
           onCustomFileSelect={handleCustomFileSelect}
           onClearCustomAudio={handleClearCustomAudio}
+          onScreenControls={cosmeticsState.onScreenControls}
+          onToggleOnScreenControls={handleToggleOnScreenControls}
         />
       )}
 

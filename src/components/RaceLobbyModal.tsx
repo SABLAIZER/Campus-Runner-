@@ -16,6 +16,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import type { AiDifficulty, RaceModeKind } from '../game/aiRivals';
 import type { PublicRaceRoomSummary, RaceRoomSnapshot } from '../game/raceTypes';
 import { CHARACTER_SKINS } from '../game/skins';
 
@@ -30,7 +31,7 @@ interface RaceLobbyModalProps {
   transport?: 'ws' | 'cloud' | null;
   onRequestSignIn?: () => void;
   onCreateRoom: (isPublic?: boolean) => void;
-  onStartAiRace?: (botCount: number) => void;
+  onStartAiRace?: (botCount: number, difficulty: AiDifficulty, raceMode: RaceModeKind) => void;
   onQuickMatch?: () => void;
   onRefreshPublicRooms?: () => void;
   onJoinRoom: (code: string) => void;
@@ -65,6 +66,8 @@ export function RaceLobbyModal({
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [isPublicRoom, setIsPublicRoom] = useState(true);
   const [aiBotCount, setAiBotCount] = useState(3);
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('pro');
+  const [aiRaceMode, setAiRaceMode] = useState<RaceModeKind>('sprint_1200');
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -187,16 +190,74 @@ export function RaceLobbyModal({
                     </div>
                   </div>
                   <p className="mt-1 text-xs text-slate-300">
-                    Feel the full multiplayer race right away against {aiBotCount} smart AI{' '}
+                    Feel the full multiplayer race against {aiBotCount} smart AI{' '}
                     {aiBotCount === 1 ? 'runner' : 'runners'} — works offline too!
                   </p>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-amber-200/80">
+                        AI Difficulty
+                      </div>
+                      <div className="grid grid-cols-3 rounded-lg border border-white/10 bg-slate-950 p-0.5 text-[10px] font-bold">
+                        {([
+                          ['chill', 'Chill'],
+                          ['pro', 'Pro'],
+                          ['chaos', 'Chaos'],
+                        ] as [AiDifficulty, string][]).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setAiDifficulty(id)}
+                            className={`rounded-md px-1.5 py-1 transition-colors cursor-pointer ${
+                              aiDifficulty === id
+                                ? id === 'chaos'
+                                  ? 'bg-rose-500 text-white'
+                                  : id === 'pro'
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : 'bg-emerald-400 text-slate-950'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-amber-200/80">
+                        Race Format
+                      </div>
+                      <div className="grid grid-cols-3 rounded-lg border border-white/10 bg-slate-950 p-0.5 text-[10px] font-bold">
+                        {([
+                          ['sprint_1200', '1.2k'],
+                          ['sprint_2200', '2.2k'],
+                          ['endless', 'Endl.'],
+                        ] as [RaceModeKind, string][]).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setAiRaceMode(id)}
+                            className={`rounded-md px-1 py-1 transition-colors cursor-pointer ${
+                              aiRaceMode === id
+                                ? 'bg-cyan-400 text-slate-950'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => onStartAiRace(aiBotCount)}
+                    onClick={() => onStartAiRace(aiBotCount, aiDifficulty, aiRaceMode)}
                     className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 font-display text-sm font-extrabold text-slate-950 hover:bg-amber-300 active:scale-[0.98] transition-all cursor-pointer"
                   >
                     <Play className="h-4 w-4 fill-slate-950" aria-hidden="true" />
-                    Start Quick Run ({aiBotCount + 1} Runners)
+                    {aiRaceMode === 'endless'
+                      ? `Start Endless (${aiBotCount + 1} Runners)`
+                      : `Start ${aiRaceMode === 'sprint_1200' ? '1200m' : '2200m'} Sprint`}
                   </button>
                 </div>
               )}

@@ -8,7 +8,9 @@ import {
   createCampusZoneLandmark,
   createCoinCollectible,
   createCoinMagnetCollectible,
+  createCounterOrbMesh,
   createEnergyDrinkCollectible,
+  createFinishLineArch,
   createGhanaFlag,
   createHoverboardCollectible,
   createHoverboardMesh,
@@ -31,6 +33,14 @@ import {
   createTrotroObstacle,
   createWoodenBarrierObstacle,
 } from './models';
+import {
+  getHoverboardStyle,
+  getTrailStyle,
+  HoverboardStyleId,
+  loadCosmeticsState,
+  PreRunBoostId,
+  TrailStyleId,
+} from './cosmetics';
 import { getPowerUpDuration } from './progression';
 import {
   CHARACTER_SKINS,
@@ -82,6 +92,8 @@ export interface ActiveEventHud {
   bonusLabel: string;
   remaining: number;
   duration: number;
+  bossHp?: number;
+  bossMaxHp?: number;
 }
 
 export interface RunFinishedSummary {
@@ -96,6 +108,8 @@ export interface RunFinishedSummary {
   obstaclesDodged: number;
   giftsOpened: number;
   closeCalls: number;
+  bossesDefeated: number;
+  flawlessBossKos: number;
   campusReached: string | null;
   selectedSkin: SkinId;
 }
@@ -125,6 +139,9 @@ export interface HudSnapshot {
   currentCampus: string | null;
   eventBanner: string | null;
   activeEvent: ActiveEventHud | null;
+  bossFlash: { id: number; color: 'red' | 'gold' | 'cyan' } | null;
+  raceTargetDistance: number | null;
+  raceProgressMeters: number;
   closeCalls: number;
   spectateTargetName: string | null;
   canSpectate: boolean;
@@ -646,11 +663,40 @@ export class CampusRunnerEngine {
   private bossFaceOffTimer = 0;
   private bossFaceOffDuration = 15;
   private bossRound = 0;
+  private bossHp = 3;
+  private bossMaxHp = 3;
+  private bossKoTimer = 0;
+  private bossKnockbackZ = 0;
+  private bossBeatTimer = 0;
+  private bossBeatHigh = false;
+  private bossAttackCycle = 0;
+  private bossHitsTakenThisFight = 0;
+  private runBossesDefeated = 0;
+  private runFlawlessBossKos = 0;
   private nextBossAt = 60;
   private bossDodgedCount = 0;
   private bossLane = 1;
   private bossLaneTimer = 1.4;
   private cameraFlipBlend = 0;
+  private counterOrbTimer = 2.6;
+  private counterPickups: { lane: number; z: number; mesh: THREE.Group }[] = [];
+  private counterShots: { lane: number; z: number; mesh: THREE.Group }[] = [];
+  private bossLaser: {
+    phase: 'warn' | 'sweep';
+    timer: number;
+    sweepX: number;
+    dir: 1 | -1;
+    warnMesh: THREE.Mesh;
+    beamMesh: THREE.Mesh;
+    hit: boolean;
+  } | null = null;
+  private flashCounter = 0;
+  private pendingFlash: HudSnapshot['bossFlash'] = null;
+  private jumpBufferTimer = 0;
+  private selectedBoard: HoverboardStyleId = 'classic_gold';
+  private selectedTrail: TrailStyleId = 'none';
+  private runTrailTimer = 0;
+  private doubleScoreBoostTimer = 0;
   private closeCalls = 0;
   private spectateTargetId: string | null = null;
   private powerUpsUsed = 0;
@@ -669,11 +715,16 @@ export class CampusRunnerEngine {
   private raceActive = false;
   private raceGridPreview = false;
   private raceDistance = 0;
+  private raceTargetDistance: number | null = null;
+  private raceFinishTriggered = false;
+  private finishArch: THREE.Group | null = null;
   private racePowerUpSeq = 0;
   private raceHitSeq = 0;
   private raceLastEmitTime = 0;
   private raceOnState?: (state: RunnerTelemetryPayload) => void;
   private raceOnEliminated?: (score: number, coins: number, distance: number) => void;
+  private raceOnFinish?: (distance: number, score: number, coins: number) => void;
+  private onBossKoCallback?: (totalDefeatedInRun: number, flawless: boolean) => void;
   private remoteRunners: Map<string, RemoteRunnerEntity> = new Map();
 
   // HUD throttling
@@ -1015,6 +1066,8 @@ export class CampusRunnerEngine {
     this.hoverboardMesh = createHoverboardMesh();
     this.hoverboardMesh.visible = false;
     this.scene.add(this.hoverboardMesh);
+    const savedCos = loadCosmeticsState();
+    this.setCosmetics(savedCos.selectedBoard, savedCos.selectedTrail);
 
     // Locker room turntable stage under the character's feet
     this.previewPad = new THREE.Mesh(
@@ -1324,9 +1377,67 @@ export class CampusRunnerEngine {
       unlockedSkins: SkinId[];
       selectedSkin: SkinId;
     }) => void;
+    onBossKo?: (totalDefeatedInRun: number, flawless: boolean) => void;
   }): void {
     this.onRunFinishedCallback = callbacks.onRunFinished;
     this.onSkinChangedCallback = callbacks.onSkinChanged;
+    this.onBossKoCallback = callbacks.onBossKo;
+  }
+
+  public unlockSkinFree(skinId: SkinId): boolean {
+    if (this.unlockedSkins.includes(skinId)) return false;
+    this.unlockedSkins = [...this.unlockedSkins, skinId];
+    saveSkinSaveState({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+    this.onSkinChangedCallback?.({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+    this.pushHud(true);
+    return true;
+  }
+
+  public setCosmetics(boardId: HoverboardStyleId, trailId: TrailStyleId): void {
+    this.selectedBoard = boardId;
+    this.selectedTrail = trailId;
+    if (!this.hoverboardMesh) return;
+    const def = getHoverboardStyle(boardId);
+    const ud = this.hoverboardMesh.userData as {
+      deckMat?: THREE.MeshStandardMaterial;
+      stripeMat?: THREE.MeshStandardMaterial;
+      glowMat?: THREE.MeshBasicMaterial;
+      finMat?: THREE.MeshStandardMaterial;
+    };
+    ud.deckMat?.color.setHex(def.deckHex);
+    ud.stripeMat?.color.setHex(def.stripeHex);
+    ud.stripeMat?.emissive.setHex(def.stripeEmissiveHex);
+    ud.glowMat?.color.setHex(def.glowHex);
+    ud.finMat?.color.setHex(def.finHex);
+    ud.finMat?.emissive.setHex(def.finHex);
+  }
+
+  public applyPreRunBoosts(boosts: PreRunBoostId[]): void {
+    if (this.phase !== 'playing') return;
+    if (boosts.includes('head_start')) {
+      this.activeSpeed = { remaining: 5.2, duration: 5.2, charges: SPEED_BOOST_MAX_CHARGES };
+      this.invulnTimer = Math.max(this.invulnTimer, 5.6);
+      this.triggerToast('HEAD START LAUNCH!', 'gold');
+    }
+    if (boosts.includes('bonus_shield')) {
+      this.activeShield = { remaining: 14, duration: 14 };
+      this.shieldAuraBubble.visible = true;
+    }
+    if (boosts.includes('double_score')) {
+      this.doubleScoreBoostTimer = 20;
+    }
+    if (boosts.length > 0) {
+      soundEngine.playPowerUpPickup();
+      this.pushHud(true);
+    }
   }
 
   public addCoins(amount: number): void {
@@ -1630,7 +1741,9 @@ export class CampusRunnerEngine {
     callbacks: {
       onState: (state: RunnerTelemetryPayload) => void;
       onEliminated: (score: number, coins: number, distance: number) => void;
+      onFinish?: (distance: number, score: number, coins: number) => void;
     },
+    targetDistance: number | null = null,
   ): void {
     if (this.authLocked) return;
     soundEngine.unlock();
@@ -1644,13 +1757,18 @@ export class CampusRunnerEngine {
     this.raceActive = true;
     this.trackRng = createSeededRng(seed);
     this.raceDistance = 0;
+    this.raceTargetDistance = targetDistance;
+    this.raceFinishTriggered = false;
     this.racePowerUpSeq = 0;
     this.raceHitSeq = 0;
     this.raceLastEmitTime = 0;
     this.raceOnState = callbacks.onState;
     this.raceOnEliminated = callbacks.onEliminated;
+    this.raceOnFinish = callbacks.onFinish;
 
     this.resetRunState();
+    // Preserve sprint target across resetRunState
+    this.raceTargetDistance = targetDistance;
     this.syncRemoteRunnerList(opponents);
     let idx = 0;
     const offsets = [-1.75, 1.75, -2.85];
@@ -1919,11 +2037,50 @@ export class CampusRunnerEngine {
     this.bossFaceOffTimer = 0;
     this.bossFaceOffDuration = 15;
     this.bossRound = 0;
+    this.bossHp = 3;
+    this.bossMaxHp = 3;
+    this.bossKoTimer = 0;
+    this.bossKnockbackZ = 0;
+    this.bossBeatTimer = 0;
+    this.bossBeatHigh = false;
+    this.bossAttackCycle = 0;
+    this.bossHitsTakenThisFight = 0;
+    this.runBossesDefeated = 0;
+    this.runFlawlessBossKos = 0;
     this.nextBossAt = 60;
     this.bossDodgedCount = 0;
     this.bossLane = 1;
     this.bossLaneTimer = 1.4;
     this.cameraFlipBlend = 0;
+    this.counterOrbTimer = 2.6;
+    for (const c of this.counterPickups) {
+      this.scene.remove(c.mesh);
+      disposeObject3D(c.mesh);
+    }
+    this.counterPickups = [];
+    for (const s of this.counterShots) {
+      this.scene.remove(s.mesh);
+      disposeObject3D(s.mesh);
+    }
+    this.counterShots = [];
+    if (this.bossLaser) {
+      this.scene.remove(this.bossLaser.warnMesh);
+      this.bossLaser.warnMesh.geometry.dispose();
+      (this.bossLaser.warnMesh.material as THREE.Material).dispose();
+      this.scene.remove(this.bossLaser.beamMesh);
+      this.bossLaser.beamMesh.geometry.dispose();
+      (this.bossLaser.beamMesh.material as THREE.Material).dispose();
+      this.bossLaser = null;
+    }
+    if (this.finishArch) {
+      this.scene.remove(this.finishArch);
+      disposeObject3D(this.finishArch);
+      this.finishArch = null;
+    }
+    this.raceFinishTriggered = false;
+    this.jumpBufferTimer = 0;
+    this.doubleScoreBoostTimer = 0;
+    this.pendingFlash = null;
     this.shakeTimer = 0;
     this.nextSpawnZ = -44;
     this.wavesSinceWater = 0;
@@ -1999,7 +2156,11 @@ export class CampusRunnerEngine {
       this.playerVy = JUMP_VELOCITY;
       this.isGrounded = false;
       this.slideTimer = 0;
+      this.jumpBufferTimer = 0;
       soundEngine.playJump();
+    } else {
+      // Buffer jump slightly before landing so rapid taps feel super crisp
+      this.jumpBufferTimer = 0.16;
     }
   }
 
@@ -3169,9 +3330,15 @@ export class CampusRunnerEngine {
     const rawSpeed = Math.min(48, this.currentSpeed + speedExtra);
     const effectiveSpeed = isFreeze ? rawSpeed * TIME_FREEZE_FACTOR : rawSpeed;
 
-    // Passive distance score (boosted by active skin multiplier, Speed Boost & Exam Rush!)
+    if (this.doubleScoreBoostTimer > 0) {
+      this.doubleScoreBoostTimer = Math.max(0, this.doubleScoreBoostTimer - dt);
+    }
+
+    // Passive distance score (boosted by active skin multiplier, Speed Boost, Exam Rush & Kickoff Boost!)
     const skinMult = getLoadoutScoreMultiplier(this.selectedCharacter, this.selectedOutfit);
-    const eventScoreMult = this.activeEvent?.kind === 'exam_rush' ? 2.0 : 1.0;
+    const eventScoreMult =
+      (this.activeEvent?.kind === 'exam_rush' ? 2.0 : 1.0) *
+      (this.doubleScoreBoostTimer > 0 ? 2.0 : 1.0);
     this.distanceScoreAcc += dt * (rawSpeed * (isSpeedBoost ? 1.5 : 0.75) * skinMult * eventScoreMult);
     if (this.distanceScoreAcc >= 1) {
       const pts = Math.floor(this.distanceScoreAcc);
@@ -3187,7 +3354,8 @@ export class CampusRunnerEngine {
     this.player.root.position.x = this.playerX;
     this.player.root.rotation.z = THREE.MathUtils.clamp(-vx * 0.035, -0.28, 0.28);
 
-    // Jump & Gravity
+    // Jump & Gravity (+ crisp jump buffer on touchdown)
+    if (this.jumpBufferTimer > 0) this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     if (!this.isGrounded) {
       this.playerVy += GRAVITY * dt;
       this.playerY += this.playerVy * dt;
@@ -3195,6 +3363,13 @@ export class CampusRunnerEngine {
         this.playerY = 0;
         this.playerVy = 0;
         this.isGrounded = true;
+        if (this.jumpBufferTimer > 0) {
+          this.jumpBufferTimer = 0;
+          this.playerVy = JUMP_VELOCITY;
+          this.isGrounded = false;
+          this.slideTimer = 0;
+          soundEngine.playJump();
+        }
       }
     }
     const hoverLift = isHoverboard ? 0.28 + Math.sin(timeSec * 7.5) * 0.06 : 0;
@@ -3240,6 +3415,16 @@ export class CampusRunnerEngine {
       this.hoverboardMesh.rotation.x = Math.sin(timeSec * 5) * 0.05;
     }
 
+    // Cosmetic running trail sparks
+    if (this.selectedTrail !== 'none') {
+      this.runTrailTimer -= dt;
+      if (this.runTrailTimer <= 0) {
+        this.runTrailTimer = 0.11;
+        const tDef = getTrailStyle(this.selectedTrail);
+        this.spawnBurst(this.playerX, this.playerY + hoverLift + 0.3, 0.35, tDef.particleColor, 1);
+      }
+    }
+
     // Shadow shrinks slightly during jump
     const shadowScale = Math.max(0.45, 1 - this.playerY * 0.18);
     this.player.shadow.position.y = 0.025 - this.playerY;
@@ -3271,23 +3456,32 @@ export class CampusRunnerEngine {
     if (this.lecturerCloseTimer > 0) this.lecturerCloseTimer -= dt;
 
     // Trigger Sonic-vs-Eggman style Lecturer Boss Face-Off (solo mode only, after a long run)
-    if (!this.bossFaceOff && !this.raceActive && this.elapsedSeconds >= this.nextBossAt) {
+    if (!this.bossFaceOff && this.bossKoTimer <= 0 && !this.raceActive && this.elapsedSeconds >= this.nextBossAt) {
       this.bossFaceOff = true;
       this.bossRound += 1;
-      this.bossFaceOffDuration = this.bossRound >= 2 ? 17 : 15;
+      this.bossMaxHp = Math.min(5, 2 + this.bossRound);
+      this.bossHp = this.bossMaxHp;
+      this.bossHitsTakenThisFight = 0;
+      this.bossKnockbackZ = 0;
+      this.bossAttackCycle = 0;
+      this.bossBeatTimer = 0.25;
+      this.counterOrbTimer = 2.4;
+      this.bossFaceOffDuration = this.bossRound >= 2 ? 22 : 20;
       this.bossFaceOffTimer = this.bossFaceOffDuration;
       this.bossDodgedCount = 0;
       this.bossLane = this.targetLane;
       this.bossLaneTimer = 1.25;
-      this.lecturerAttackTimer = 1.2; // Give camera time to whip around before the first throw
+      this.lecturerAttackTimer = 1.25; // Give camera time to whip around first
       this.activeEvent = {
         kind: 'boss_faceoff',
-        label: this.bossRound > 1 ? `LECTURER FACE-OFF #${this.bossRound}` : 'LECTURER FACE-OFF',
-        bonusLabel: 'DODGE PAPERS',
+        label: this.bossRound > 1 ? `LECTURER BOSS #${this.bossRound}` : 'LECTURER BOSS',
+        bonusLabel: 'GRAB ORBS TO KO',
         remaining: this.bossFaceOffDuration,
         duration: this.bossFaceOffDuration,
+        bossHp: this.bossHp,
+        bossMaxHp: this.bossMaxHp,
       };
-      // Clear active obstacles ahead/behind so the 1v1 dodge arena is completely fair
+      // Clear active obstacles so the 1v1 boss arena is crystal clear & fair
       for (const obs of this.obstacles) {
         if (obs.z > -20 && obs.z < 10) {
           this.spawnBurst(LANE_X[obs.lane], 0.9, obs.z, 'gold', 6);
@@ -3297,101 +3491,156 @@ export class CampusRunnerEngine {
       }
       this.obstacles = [];
       this.lecturer.root.visible = true;
+      this.lecturer.root.rotation.set(0, 0, 0);
       this.lecturer.root.position.z = Math.min(this.lecturer.root.position.z, 7.4);
-      soundEngine.playTrotroHorn();
-      this.triggerBanner('LECTURER FACE-OFF · DODGE HIS EXAM PAPERS!');
-      this.triggerToast('BOSS FACE-OFF! DODGE!', 'red');
+      soundEngine.playBossAlarm();
+      this.flashCounter += 1;
+      this.pendingFlash = { id: this.flashCounter, color: 'red' };
+      this.triggerBanner('BOSS FACE-OFF · GRAB CYAN ORBS TO KO!');
+      this.triggerToast('BOSS ARRIVES! DODGE & COUNTER!', 'red');
       this.pushHud(true);
     }
 
-    if (this.bossFaceOff) {
-      // Face-Off mode: lecturer stays clearly visible right behind you and strafes across lanes
+    if (this.bossKoTimer > 0) {
+      // Dramatic KO spin-out animation!
+      this.bossKoTimer -= dt;
+      this.lecturer.root.position.z += dt * 16;
+      this.lecturer.root.position.y += dt * 5.2;
+      this.lecturer.root.rotation.y += dt * 14;
+      this.lecturer.root.rotation.x += dt * 8;
+      if (Math.random() < 0.45) {
+        this.spawnBurst(this.lecturer.root.position.x, this.lecturer.root.position.y + 1, this.lecturer.root.position.z, 'gold', 4);
+      }
+      if (this.bossKoTimer <= 0) {
+        this.lecturer.root.rotation.set(0, 0, 0);
+        this.lecturer.root.position.set(0, 0, 12);
+        this.lecturer.root.visible = false;
+      }
+    } else if (this.bossFaceOff) {
+      // Boss pulse beat audio
+      this.bossBeatTimer -= dt;
+      if (this.bossBeatTimer <= 0) {
+        this.bossBeatTimer = 0.52;
+        soundEngine.playBossPulseBeat(this.bossBeatHigh);
+        this.bossBeatHigh = !this.bossBeatHigh;
+      }
+
       this.bossFaceOffTimer -= dt;
+      this.bossKnockbackZ = THREE.MathUtils.damp(this.bossKnockbackZ, 0, 4.2, dt);
       if (this.activeEvent?.kind === 'boss_faceoff') {
         this.activeEvent.remaining = Math.max(0, this.bossFaceOffTimer);
+        this.activeEvent.bossHp = this.bossHp;
+        this.activeEvent.bossMaxHp = this.bossMaxHp;
       }
 
       this.bossLaneTimer -= dt;
       if (this.bossLaneTimer <= 0) {
-        this.bossLaneTimer = 1.3 + this.trackRng() * 1.1;
+        this.bossLaneTimer = 1.25 + this.trackRng() * 1.1;
         this.bossLane = Math.floor(this.trackRng() * 3);
       }
 
-      this.lecturer.root.position.z = THREE.MathUtils.damp(this.lecturer.root.position.z, 4.6, 4.2, dt);
-      this.lecturer.root.position.x = THREE.MathUtils.damp(this.lecturer.root.position.x, LANE_X[this.bossLane], 4.8, dt);
+      this.lecturer.root.position.z = THREE.MathUtils.damp(
+        this.lecturer.root.position.z,
+        4.6 + this.bossKnockbackZ,
+        4.5,
+        dt,
+      );
+      this.lecturer.root.position.x = THREE.MathUtils.damp(
+        this.lecturer.root.position.x,
+        LANE_X[this.bossLane],
+        4.8,
+        dt,
+      );
+      this.lecturer.root.rotation.set(0, 0, this.bossKnockbackZ > 0.25 ? Math.sin(timeSec * 40) * 0.28 : 0);
       this.lecturer.root.visible = true;
       this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
 
-      // Periodically throw telegraphed glowing exam papers straight past the player toward the camera
-      this.lecturerAttackTimer -= dt;
-      if (this.lecturerAttackTimer <= 0) {
-        const baseInterval = Math.max(1.5, 2.35 - (this.bossRound - 1) * 0.22 - (this.speedLevel - 1) * 0.04);
-        this.lecturerAttackTimer = baseInterval + this.trackRng() * 0.45;
-        const primaryLane = this.targetLane;
-        this.bossLane = primaryLane;
-        const attackLanes: number[] = [primaryLane];
-
-        // On later rounds or the final 6 seconds, throw a double-lane barrage (always leaving 1 safe lane!)
-        const allowDouble = this.bossRound >= 2 || this.bossFaceOffTimer < 6;
-        if (allowDouble && this.trackRng() < 0.48) {
-          const otherLanes = [0, 1, 2].filter((l) => l !== primaryLane);
-          attackLanes.push(otherLanes[Math.floor(this.trackRng() * otherLanes.length)]);
-        }
-
-        for (const attackLane of attackLanes) {
-          const projMesh = createLecturerProjectile();
-          projMesh.position.set(LANE_X[attackLane], 1.15, 4.1);
-          this.scene.add(projMesh);
-          const warnMesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(1.9, 8.6),
-            new THREE.MeshBasicMaterial({
-              color: 0xef4444,
-              transparent: true,
-              opacity: 0.36,
-              depthWrite: false,
-            }),
-          );
-          warnMesh.rotation.x = -Math.PI / 2;
-          warnMesh.position.set(LANE_X[attackLane], 0.04, 0.2);
-          this.scene.add(warnMesh);
-          this.projectiles.push({
-            lane: attackLane,
-            z: 4.1,
-            y: 1.15,
-            windup: 0.78,
-            mesh: projMesh,
-            warnMesh,
-            hit: false,
-          });
-        }
-        soundEngine.playTrotroHorn();
-        this.triggerToast(attackLanes.length > 1 ? 'DOUBLE PAPER! DODGE!' : 'EXAM PAPER! DODGE!', 'red');
+      // Spawn Counter-Attack Orbs so the player can knock back & KO the lecturer!
+      this.counterOrbTimer -= dt;
+      if (this.counterOrbTimer <= 0 && this.counterPickups.length < 1) {
+        this.counterOrbTimer = 3.6 + this.trackRng() * 1.4;
+        const orbLane = Math.floor(this.trackRng() * 3);
+        const orbMesh = createCounterOrbMesh();
+        orbMesh.position.set(LANE_X[orbLane], 1.05, 4.0);
+        this.scene.add(orbMesh);
+        this.counterPickups.push({ lane: orbLane, z: 4.0, mesh: orbMesh });
       }
 
-      // End Boss Face-Off when timer finishes: lecturer retreats and camera swings back to the track!
-      if (this.bossFaceOffTimer <= 0) {
-        this.bossFaceOff = false;
-        this.bossFaceOffTimer = 0;
-        this.nextBossAt = this.elapsedSeconds + 70;
-        this.nextEventAt = Math.max(this.nextEventAt, this.elapsedSeconds + 24);
-        this.activeEvent = null;
-        this.nextSpawnZ = -48;
-        this.lecturerCloseTimer = 0;
-        for (const proj of this.projectiles) {
-          this.scene.remove(proj.mesh);
-          disposeObject3D(proj.mesh);
-          this.scene.remove(proj.warnMesh);
-          proj.warnMesh.geometry.dispose();
-          (proj.warnMesh.material as THREE.Material).dispose();
+      // Cycle Boss Attack Patterns: Exam Paper -> Sweeping Laser -> Paper Storm
+      this.lecturerAttackTimer -= dt;
+      if (this.lecturerAttackTimer <= 0 && !this.bossLaser) {
+        this.bossAttackCycle += 1;
+        const patternRoll = this.bossAttackCycle % 3;
+        const baseInterval = Math.max(1.55, 2.35 - (this.bossRound - 1) * 0.18 - (this.speedLevel - 1) * 0.04);
+
+        if (patternRoll === 2) {
+          // Sweeping Low Red Laser Beam — jump over it!
+          this.lecturerAttackTimer = baseInterval + 1.4;
+          const dir: 1 | -1 = this.trackRng() < 0.5 ? 1 : -1;
+          const startX = dir === 1 ? -4.4 : 4.4;
+          const warnMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(8.8, 0.9),
+            new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.42, depthWrite: false }),
+          );
+          warnMesh.rotation.x = -Math.PI / 2;
+          warnMesh.position.set(0, 0.05, 0.0);
+          this.scene.add(warnMesh);
+          const beamMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(8.8, 0.28, 0.34),
+            new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.0 }),
+          );
+          beamMesh.position.set(startX, 0.48, 0.0);
+          this.scene.add(beamMesh);
+          this.bossLaser = { phase: 'warn', timer: 0.92, sweepX: startX, dir, warnMesh, beamMesh, hit: false };
+          soundEngine.playLaserCharge();
+          this.flashCounter += 1;
+          this.pendingFlash = { id: this.flashCounter, color: 'red' };
+          this.triggerToast('LASER SWEEP! JUMP!', 'red');
+        } else {
+          this.lecturerAttackTimer = baseInterval + this.trackRng() * 0.45;
+          const primaryLane = this.targetLane;
+          this.bossLane = primaryLane;
+          const attackLanes: number[] = [primaryLane];
+          const isStorm = patternRoll === 0 || this.bossRound >= 2 || this.bossFaceOffTimer < 7;
+          if (isStorm) {
+            const otherLanes = [0, 1, 2].filter((l) => l !== primaryLane);
+            attackLanes.push(otherLanes[Math.floor(this.trackRng() * otherLanes.length)]);
+          }
+
+          for (const attackLane of attackLanes) {
+            const projMesh = createLecturerProjectile();
+            projMesh.position.set(LANE_X[attackLane], 1.15, 4.1);
+            this.scene.add(projMesh);
+            const warnMesh = new THREE.Mesh(
+              new THREE.PlaneGeometry(1.9, 8.6),
+              new THREE.MeshBasicMaterial({
+                color: 0xef4444,
+                transparent: true,
+                opacity: 0.36,
+                depthWrite: false,
+              }),
+            );
+            warnMesh.rotation.x = -Math.PI / 2;
+            warnMesh.position.set(LANE_X[attackLane], 0.04, 0.2);
+            this.scene.add(warnMesh);
+            this.projectiles.push({
+              lane: attackLane,
+              z: 4.1,
+              y: 1.15,
+              windup: isStorm ? 0.72 : 0.78,
+              mesh: projMesh,
+              warnMesh,
+              hit: false,
+            });
+          }
+          soundEngine.playTrotroHorn();
+          this.triggerToast(isStorm ? 'PAPER STORM! DODGE!' : 'EXAM PAPER! DODGE!', 'red');
         }
-        this.projectiles = [];
-        const survivedBonus = Math.round(300 * skinMult);
-        this.score += survivedBonus;
-        soundEngine.playNewLeaderFanfare();
-        this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'gold', 20);
-        this.triggerBanner(`FACE-OFF SURVIVED! +${survivedBonus} PTS`);
-        this.triggerToast(`LECTURER RETREATS! +${survivedBonus}`, 'gold');
-        this.pushHud(true);
+      }
+
+      // End Boss Face-Off when timer runs out (Lecturer retreats)
+      if (this.bossFaceOffTimer <= 0) {
+        this.finishBossFaceOff(false, skinMult);
       }
     } else {
       const lecturerTargetZ = isSpeedBoost ? 11.5 : this.lecturerCloseTimer > 0 ? 1.95 : 11.5;
@@ -3408,8 +3657,131 @@ export class CampusRunnerEngine {
         6,
         dt,
       );
+      this.lecturer.root.rotation.set(0, 0, 0);
       this.lecturer.root.visible = this.lecturer.root.position.z <= 8.9;
       this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
+    }
+
+    // Update Sweeping Boss Laser
+    if (this.bossLaser) {
+      const laser = this.bossLaser;
+      laser.timer -= dt;
+      if (laser.phase === 'warn') {
+        const wMat = laser.warnMesh.material as THREE.MeshBasicMaterial;
+        wMat.opacity = 0.25 + Math.abs(Math.sin(timeSec * 28)) * 0.45;
+        if (laser.timer <= 0) {
+          laser.phase = 'sweep';
+          laser.timer = 0.65;
+          (laser.beamMesh.material as THREE.MeshBasicMaterial).opacity = 0.96;
+          laser.beamMesh.position.set(0, 0.48, 0);
+          laser.warnMesh.visible = false;
+        }
+      } else {
+        // Active horizontal laser pulse spanning the track at ankle height — jump cleanly clears it!
+        const pulse = 0.88 + Math.sin(timeSec * 36) * 0.12;
+        laser.beamMesh.scale.y = pulse;
+        if (!laser.hit && this.invulnTimer <= 0 && this.playerY < 0.78) {
+          laser.hit = true;
+          if (this.bossFaceOff) this.bossHitsTakenThisFight += 1;
+          if (this.activeShield) {
+            this.activeShield = null;
+            this.shieldAuraBubble.visible = false;
+            this.invulnTimer = 1.0;
+            soundEngine.playPowerUpEnd();
+            this.triggerToast('SHIELD BLOCKED LASER!', 'green');
+          } else if (this.activeHoverboard) {
+            this.activeHoverboard = null;
+            this.hoverboardMesh.visible = false;
+            this.invulnTimer = 1.0;
+            soundEngine.playPowerUpEnd();
+            this.triggerToast('BOARD JUMPED LASER!', 'gold');
+          } else {
+            this.handleObstacleHit();
+          }
+        }
+        if (laser.timer <= 0) {
+          if (!laser.hit && this.bossFaceOff) {
+            this.score += Math.round(90 * skinMult);
+            this.triggerToast('LASER CLEARED! +90', 'green');
+          }
+          this.scene.remove(laser.warnMesh);
+          laser.warnMesh.geometry.dispose();
+          (laser.warnMesh.material as THREE.Material).dispose();
+          this.scene.remove(laser.beamMesh);
+          laser.beamMesh.geometry.dispose();
+          (laser.beamMesh.material as THREE.Material).dispose();
+          this.bossLaser = null;
+        }
+      }
+    }
+
+    // Update Counter-Attack Orbs sliding toward the player during Face-Off
+    for (let i = this.counterPickups.length - 1; i >= 0; i--) {
+      const orb = this.counterPickups[i];
+      orb.z -= dt * 7.2;
+      orb.mesh.position.set(LANE_X[orb.lane], 1.05 + Math.sin(timeSec * 7 + i) * 0.18, orb.z);
+      orb.mesh.rotation.y += dt * 3.8;
+      orb.mesh.rotation.x += dt * 1.9;
+
+      if (Math.abs(orb.z) < 0.95 && Math.abs(this.playerX - LANE_X[orb.lane]) < 1.05) {
+        // Launch homing counter orb straight back into the lecturer!
+        const shotMesh = createCounterOrbMesh();
+        shotMesh.scale.setScalar(0.85);
+        shotMesh.position.set(this.playerX, 1.15, 0.2);
+        this.scene.add(shotMesh);
+        this.counterShots.push({ lane: orb.lane, z: 0.2, mesh: shotMesh });
+        soundEngine.playCounterLaunch();
+        this.spawnBurst(this.playerX, 1.1, 0, 'blue', 12);
+        this.triggerToast('COUNTER FIRED!', 'blue');
+        this.scene.remove(orb.mesh);
+        disposeObject3D(orb.mesh);
+        this.counterPickups.splice(i, 1);
+        continue;
+      }
+
+      if (orb.z < -7.5 || !this.bossFaceOff) {
+        this.scene.remove(orb.mesh);
+        disposeObject3D(orb.mesh);
+        this.counterPickups.splice(i, 1);
+      }
+    }
+
+    // Update Player Counter Shots flying toward +Z into the Lecturer
+    for (let i = this.counterShots.length - 1; i >= 0; i--) {
+      const shot = this.counterShots[i];
+      shot.z += dt * 20;
+      const sx = THREE.MathUtils.lerp(shot.mesh.position.x, this.lecturer.root.position.x, Math.min(1, dt * 8));
+      shot.mesh.position.set(sx, 1.25, shot.z);
+      shot.mesh.rotation.y += dt * 12;
+
+      if (shot.z >= this.lecturer.root.position.z - 0.5) {
+        this.scene.remove(shot.mesh);
+        disposeObject3D(shot.mesh);
+        this.counterShots.splice(i, 1);
+        if (this.bossFaceOff) {
+          this.bossHp = Math.max(0, this.bossHp - 1);
+          this.bossKnockbackZ = 2.6;
+          this.shakeTimer = 0.28;
+          this.hitStopTimer = 0.045;
+          this.score += Math.round(150 * skinMult);
+          this.spawnBurst(this.lecturer.root.position.x, 1.25, this.lecturer.root.position.z, 'blue', 22);
+          this.flashCounter += 1;
+          this.pendingFlash = { id: this.flashCounter, color: 'cyan' };
+          if (this.bossHp <= 0) {
+            this.finishBossFaceOff(true, skinMult);
+          } else {
+            soundEngine.playBossHit();
+            this.triggerToast(`DIRECT HIT! ${this.bossHp} HP LEFT`, 'gold');
+            this.pushHud(true);
+          }
+        }
+        continue;
+      }
+      if (shot.z > 14) {
+        this.scene.remove(shot.mesh);
+        disposeObject3D(shot.mesh);
+        this.counterShots.splice(i, 1);
+      }
     }
 
     // Update Lecturer projectiles (telegraph windup, then fly from behind player toward the front camera -Z)
@@ -3485,6 +3857,56 @@ export class CampusRunnerEngine {
     const moveZ = effectiveSpeed * dt;
     if (this.raceActive) {
       this.raceDistance += moveZ;
+
+      // Finish-Line Sprint Arch!
+      if (this.raceTargetDistance !== null && !this.raceFinishTriggered) {
+        const remaining = this.raceTargetDistance - this.raceDistance;
+        if (remaining <= 115 && !this.finishArch) {
+          this.finishArch = createFinishLineArch();
+          this.finishArch.position.set(0, 0, -Math.max(10, remaining));
+          this.scene.add(this.finishArch);
+        }
+        if (this.finishArch) {
+          this.finishArch.position.z = -remaining;
+        }
+        if (remaining <= 0) {
+          this.raceFinishTriggered = true;
+          this.paused = false;
+          this.phase = 'gameover';
+          this.player.root.visible = true;
+          soundEngine.stopMusic();
+          soundEngine.playBossKo();
+          this.spawnBurst(this.playerX, 1.5, 0, 'gold', 30);
+          if (this.score > this.bestScore) {
+            this.bestScore = this.score;
+            try {
+              localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
+            } catch {
+              // ignore quota errors
+            }
+          }
+          this.raceOnFinish?.(this.raceDistance, this.score, this.coins);
+          this.onRunFinishedCallback?.({
+            bestScore: this.bestScore,
+            bankedCoins: this.bankedCoins,
+            score: this.score,
+            runCoins: this.coins,
+            powerUpsUsed: this.powerUpsUsed,
+            elapsedSeconds: Math.floor(this.elapsedSeconds),
+            maxCombo: this.maxCombo,
+            trotrosDodged: this.runTrotrosDodged,
+            obstaclesDodged: this.runObstaclesDodged,
+            giftsOpened: this.runGiftsOpened,
+            closeCalls: this.closeCalls,
+            bossesDefeated: this.runBossesDefeated,
+            flawlessBossKos: this.runFlawlessBossKos,
+            campusReached: this.currentCampus,
+            selectedSkin: this.selectedSkin,
+          });
+          this.pushHud(true);
+          return;
+        }
+      }
       // Interpolate remote runners relative to our progress along the shared track!
       for (const remote of this.remoteRunners.values()) {
         remote.rig.root.visible = remote.alive;
@@ -3868,7 +4290,74 @@ export class CampusRunnerEngine {
     this.pushHud(false);
   }
 
+  private finishBossFaceOff(isKo: boolean, skinMult: number): void {
+    this.bossFaceOff = false;
+    this.bossFaceOffTimer = 0;
+    this.nextBossAt = this.elapsedSeconds + 70;
+    this.nextEventAt = Math.max(this.nextEventAt, this.elapsedSeconds + 24);
+    this.activeEvent = null;
+    this.nextSpawnZ = -48;
+    this.lecturerCloseTimer = 0;
+    for (const proj of this.projectiles) {
+      this.scene.remove(proj.mesh);
+      disposeObject3D(proj.mesh);
+      this.scene.remove(proj.warnMesh);
+      proj.warnMesh.geometry.dispose();
+      (proj.warnMesh.material as THREE.Material).dispose();
+    }
+    this.projectiles = [];
+    for (const c of this.counterPickups) {
+      this.scene.remove(c.mesh);
+      disposeObject3D(c.mesh);
+    }
+    this.counterPickups = [];
+    for (const s of this.counterShots) {
+      this.scene.remove(s.mesh);
+      disposeObject3D(s.mesh);
+    }
+    this.counterShots = [];
+    if (this.bossLaser) {
+      this.scene.remove(this.bossLaser.warnMesh);
+      this.bossLaser.warnMesh.geometry.dispose();
+      (this.bossLaser.warnMesh.material as THREE.Material).dispose();
+      this.scene.remove(this.bossLaser.beamMesh);
+      this.bossLaser.beamMesh.geometry.dispose();
+      (this.bossLaser.beamMesh.material as THREE.Material).dispose();
+      this.bossLaser = null;
+    }
+
+    if (isKo) {
+      const koBonus = Math.round(500 * skinMult);
+      this.score += koBonus;
+      this.bossKoTimer = 1.45;
+      this.runBossesDefeated += 1;
+      const flawless = this.bossHitsTakenThisFight === 0;
+      if (flawless) this.runFlawlessBossKos += 1;
+      this.shakeTimer = 0.52;
+      this.hitStopTimer = 0.08;
+      this.flashCounter += 1;
+      this.pendingFlash = { id: this.flashCounter, color: 'gold' };
+      soundEngine.playBossKo();
+      this.spawnBurst(this.lecturer.root.position.x, 1.4, this.lecturer.root.position.z, 'gold', 34);
+      this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'blue', 18);
+      this.triggerBanner(
+        flawless ? `FLAWLESS BOSS KO! +${koBonus} PTS` : `BOSS KNOCKED OUT! +${koBonus} PTS`,
+      );
+      this.triggerToast(`DEAN SLAYER! +${koBonus}`, 'gold');
+      this.onBossKoCallback?.(this.runBossesDefeated, flawless);
+    } else {
+      const survivedBonus = Math.round(300 * skinMult);
+      this.score += survivedBonus;
+      soundEngine.playNewLeaderFanfare();
+      this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'gold', 20);
+      this.triggerBanner(`FACE-OFF SURVIVED! +${survivedBonus} PTS`);
+      this.triggerToast(`LECTURER RETREATS! +${survivedBonus}`, 'gold');
+    }
+    this.pushHud(true);
+  }
+
   private handleObstacleHit(): void {
+    if (this.bossFaceOff) this.bossHitsTakenThisFight += 1;
     this.hearts = Math.max(0, this.hearts - 1);
     this.raceHitSeq += 1;
     this.shakeTimer = 0.38;
@@ -3911,6 +4400,8 @@ export class CampusRunnerEngine {
         obstaclesDodged: this.runObstaclesDodged,
         giftsOpened: this.runGiftsOpened,
         closeCalls: this.closeCalls,
+        bossesDefeated: this.runBossesDefeated,
+        flawlessBossKos: this.runFlawlessBossKos,
         campusReached: this.currentCampus,
         selectedSkin: this.selectedSkin,
       });
@@ -4826,6 +5317,8 @@ export class CampusRunnerEngine {
 
     const toast = this.pendingToast;
     this.pendingToast = null;
+    const bossFlash = this.pendingFlash;
+    this.pendingFlash = null;
 
     this.onHudUpdate({
       phase: this.phase,
@@ -4844,6 +5337,9 @@ export class CampusRunnerEngine {
       currentCampus: this.currentCampus,
       eventBanner: this.eventBanner,
       activeEvent: this.activeEvent ? { ...this.activeEvent } : null,
+      bossFlash,
+      raceTargetDistance: this.raceActive ? this.raceTargetDistance : null,
+      raceProgressMeters: this.raceActive ? Math.floor(this.raceDistance) : 0,
       closeCalls: this.closeCalls,
       spectateTargetName:
         this.raceActive && this.phase === 'gameover' && this.spectateTargetId
