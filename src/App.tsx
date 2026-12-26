@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
+  AlertTriangle,
   Award,
   Check,
   CloudRain,
@@ -1420,20 +1421,31 @@ function CampusRunnerApp() {
         </header>
       )}
 
-      {/* Mid-Run Event Pill (Exam Rush / Night Mode) */}
+      {/* Mid-Run Event Pill (Exam Rush / Night Mode / Lecturer Boss Face-Off) */}
       {hud.phase === 'playing' && hud.activeEvent && (() => {
         const isExam = hud.activeEvent.kind === 'exam_rush';
+        const isBoss = hud.activeEvent.kind === 'boss_faceoff';
         const pct = Math.max(0, Math.min(100, (hud.activeEvent.remaining / hud.activeEvent.duration) * 100));
         return (
-          <div className="pointer-events-none fixed top-20 sm:top-24 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[244px]">
+          <div className="pointer-events-none fixed top-20 sm:top-24 left-1/2 z-20 -translate-x-1/2 w-[228px] sm:w-[264px]">
             <div
               className={`rounded-xl border bg-slate-950/92 px-3.5 py-2 shadow-xl ${
-                isExam ? 'border-amber-400/70' : 'border-indigo-400/70'
+                isBoss
+                  ? 'border-rose-500/80 shadow-rose-950/50'
+                  : isExam
+                    ? 'border-amber-400/70'
+                    : 'border-indigo-400/70'
               }`}
             >
               <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold tracking-wide">
-                <span className={`inline-flex items-center gap-1.5 ${isExam ? 'text-amber-300' : 'text-indigo-200'}`}>
-                  {isExam ? (
+                <span
+                  className={`inline-flex items-center gap-1.5 ${
+                    isBoss ? 'text-rose-300' : isExam ? 'text-amber-300' : 'text-indigo-200'
+                  }`}
+                >
+                  {isBoss ? (
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : isExam ? (
                     <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
                     <Moon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1447,9 +1459,11 @@ function CampusRunnerApp() {
               <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
                   className={`h-full rounded-full transition-[width] duration-100 ${
-                    isExam
-                      ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
-                      : 'bg-gradient-to-r from-indigo-500 to-cyan-300'
+                    isBoss
+                      ? 'bg-gradient-to-r from-rose-600 to-orange-400'
+                      : isExam
+                        ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
+                        : 'bg-gradient-to-r from-indigo-500 to-cyan-300'
                   }`}
                   style={{ width: `${pct}%` }}
                 />

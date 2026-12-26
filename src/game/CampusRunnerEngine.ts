@@ -64,7 +64,7 @@ export type WeatherKind = 'clear' | 'rain' | 'harmattan';
 
 export type ObstacleKind = 'trotro' | 'wooden_barrier' | 'pothole' | 'low_barrier';
 export type PowerUpKind = 'speed' | 'magnet' | 'freeze' | 'shield' | 'hoverboard';
-export type RunEventKind = 'exam_rush' | 'night_mode';
+export type RunEventKind = 'exam_rush' | 'night_mode' | 'boss_faceoff';
 export type CollectibleKind =
   | 'coin'
   | 'past_questions'
@@ -642,6 +642,15 @@ export class CampusRunnerEngine {
   private nightEventBlend = 0;
   private lecturerAttackTimer = 3.2;
   private projectiles: ActiveProjectile[] = [];
+  private bossFaceOff = false;
+  private bossFaceOffTimer = 0;
+  private bossFaceOffDuration = 15;
+  private bossRound = 0;
+  private nextBossAt = 60;
+  private bossDodgedCount = 0;
+  private bossLane = 1;
+  private bossLaneTimer = 1.4;
+  private cameraFlipBlend = 0;
   private closeCalls = 0;
   private spectateTargetId: string | null = null;
   private powerUpsUsed = 0;
@@ -690,6 +699,8 @@ export class CampusRunnerEngine {
 
   // Bound listeners
   private handleResizeBound: () => void;
+  private handleOrientationChangeBound: () => void;
+  private orientationTimer: number | null = null;
   private handleKeyDownBound: (e: KeyboardEvent) => void;
   private handleTouchStartBound: (e: TouchEvent) => void;
   private handleTouchMoveBound: (e: TouchEvent) => void;
@@ -1040,6 +1051,17 @@ export class CampusRunnerEngine {
 
     // Bind events
     this.handleResizeBound = this.onResize.bind(this);
+    this.handleOrientationChangeBound = () => {
+      this.onResize();
+      if (this.orientationTimer !== null) {
+        window.clearTimeout(this.orientationTimer);
+      }
+      // iOS Safari updates innerWidth/innerHeight slightly after orientationchange fires
+      this.orientationTimer = window.setTimeout(() => {
+        this.orientationTimer = null;
+        this.onResize();
+      }, 180);
+    };
     this.handleKeyDownBound = this.onKeyDown.bind(this);
     this.handleTouchStartBound = this.onTouchStart.bind(this);
     this.handleTouchMoveBound = this.onTouchMove.bind(this);
@@ -1071,6 +1093,8 @@ export class CampusRunnerEngine {
     };
 
     window.addEventListener('resize', this.handleResizeBound);
+    window.addEventListener('orientationchange', this.handleOrientationChangeBound);
+    window.visualViewport?.addEventListener('resize', this.handleResizeBound);
     window.addEventListener('keydown', this.handleKeyDownBound);
     document.addEventListener('visibilitychange', this.handleVisibilityChangeBound);
     const canvas = this.renderer.domElement;
@@ -1891,6 +1915,15 @@ export class CampusRunnerEngine {
     this.invulnTimer = 0;
     this.lecturerCloseTimer = 0;
     this.lecturerAttackTimer = 3.2;
+    this.bossFaceOff = false;
+    this.bossFaceOffTimer = 0;
+    this.bossFaceOffDuration = 15;
+    this.bossRound = 0;
+    this.nextBossAt = 60;
+    this.bossDodgedCount = 0;
+    this.bossLane = 1;
+    this.bossLaneTimer = 1.4;
+    this.cameraFlipBlend = 0;
     this.shakeTimer = 0;
     this.nextSpawnZ = -44;
     this.wavesSinceWater = 0;
@@ -1943,13 +1976,17 @@ export class CampusRunnerEngine {
     this.player.root.rotation.set(0, 0, 0);
     this.lecturer.root.visible = true;
     this.lecturer.root.position.set(0, 0, 3.8);
+    this.camera.position.set(0, 4.35, 7.6);
+    this.camera.lookAt(0, 1.55, -10);
   }
 
   // ---------- CONTROLS ----------
 
   public moveLane(delta: -1 | 1): void {
     if (this.phase !== 'playing' || this.paused) return;
-    const next = Math.max(0, Math.min(2, this.targetLane + delta));
+    // Camera faces +Z during Lecturer Boss Face-Off, so flip X delta to keep left/right screen-accurate
+    const effectiveDelta = this.bossFaceOff ? -delta : delta;
+    const next = Math.max(0, Math.min(2, this.targetLane + effectiveDelta));
     if (next !== this.targetLane) {
       this.targetLane = next;
       soundEngine.playLaneSwitch();
@@ -3074,7 +3111,7 @@ export class CampusRunnerEngine {
     }
 
     // Mid-run events: alternate Exam Rush (2x score) & Night Mode (+50% coins)
-    if (this.activeEvent) {
+    if (this.activeEvent && this.activeEvent.kind !== 'boss_faceoff') {
       this.activeEvent.remaining -= dt;
       if (this.activeEvent.remaining <= 0) {
         const endedLabel = this.activeEvent.label;
@@ -3083,7 +3120,7 @@ export class CampusRunnerEngine {
         this.triggerToast(`${endedLabel} ENDED`, 'blue');
         this.pushHud(true);
       }
-    } else if (this.elapsedSeconds >= this.nextEventAt) {
+    } else if (!this.bossFaceOff && this.elapsedSeconds >= this.nextEventAt) {
       const nextKind: RunEventKind = this.eventToggle % 2 === 0 ? 'exam_rush' : 'night_mode';
       this.eventToggle += 1;
       this.activeEvent =
@@ -3232,61 +3269,150 @@ export class CampusRunnerEngine {
     this.animateRunner(this.player, this.runCycle, this.playerY, isSliding, false);
 
     if (this.lecturerCloseTimer > 0) this.lecturerCloseTimer -= dt;
-    const lecturerTargetZ = isSpeedBoost ? 11.5 : this.lecturerCloseTimer > 0 ? 1.95 : 11.5;
-    const lecturerDamp = lecturerTargetZ < this.lecturer.root.position.z ? 6.2 : 1.75;
-    this.lecturer.root.position.z = THREE.MathUtils.damp(
-      this.lecturer.root.position.z,
-      lecturerTargetZ,
-      lecturerDamp,
-      dt,
-    );
-    this.lecturer.root.position.x = THREE.MathUtils.damp(
-      this.lecturer.root.position.x,
-      this.playerX * 0.85,
-      6,
-      dt,
-    );
-    this.lecturer.root.visible = this.lecturer.root.position.z <= 8.9;
-    this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
 
-    // Dynamic Lecturer Chase Attack: periodically hurls a glowing exam folio down your lane!
-    if (this.lecturerCloseTimer > 0 && !isSpeedBoost && this.elapsedSeconds >= 12) {
-      this.lecturerAttackTimer -= dt;
-      if (this.lecturerAttackTimer <= 0) {
-        this.lecturerAttackTimer = 3.4 + this.trackRng() * 1.4;
-        const attackLane = this.targetLane;
-        const projMesh = createLecturerProjectile();
-        projMesh.position.set(LANE_X[attackLane], 1.15, 2.2);
-        this.scene.add(projMesh);
-        const warnMesh = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.9, 10.5),
-          new THREE.MeshBasicMaterial({
-            color: 0xef4444,
-            transparent: true,
-            opacity: 0.34,
-            depthWrite: false,
-          }),
-        );
-        warnMesh.rotation.x = -Math.PI / 2;
-        warnMesh.position.set(LANE_X[attackLane], 0.04, -3.5);
-        this.scene.add(warnMesh);
-        this.projectiles.push({
-          lane: attackLane,
-          z: 2.6,
-          y: 1.15,
-          windup: 0.85,
-          mesh: projMesh,
-          warnMesh,
-          hit: false,
-        });
-        soundEngine.playTrotroHorn();
-        this.triggerToast('EXAM PAPER! DODGE!', 'red');
+    // Trigger Sonic-vs-Eggman style Lecturer Boss Face-Off (solo mode only, after a long run)
+    if (!this.bossFaceOff && !this.raceActive && this.elapsedSeconds >= this.nextBossAt) {
+      this.bossFaceOff = true;
+      this.bossRound += 1;
+      this.bossFaceOffDuration = this.bossRound >= 2 ? 17 : 15;
+      this.bossFaceOffTimer = this.bossFaceOffDuration;
+      this.bossDodgedCount = 0;
+      this.bossLane = this.targetLane;
+      this.bossLaneTimer = 1.25;
+      this.lecturerAttackTimer = 1.2; // Give camera time to whip around before the first throw
+      this.activeEvent = {
+        kind: 'boss_faceoff',
+        label: this.bossRound > 1 ? `LECTURER FACE-OFF #${this.bossRound}` : 'LECTURER FACE-OFF',
+        bonusLabel: 'DODGE PAPERS',
+        remaining: this.bossFaceOffDuration,
+        duration: this.bossFaceOffDuration,
+      };
+      // Clear active obstacles ahead/behind so the 1v1 dodge arena is completely fair
+      for (const obs of this.obstacles) {
+        if (obs.z > -20 && obs.z < 10) {
+          this.spawnBurst(LANE_X[obs.lane], 0.9, obs.z, 'gold', 6);
+        }
+        this.scene.remove(obs.mesh);
+        disposeObject3D(obs.mesh);
       }
-    } else {
-      this.lecturerAttackTimer = Math.max(this.lecturerAttackTimer, 2.4);
+      this.obstacles = [];
+      this.lecturer.root.visible = true;
+      this.lecturer.root.position.z = Math.min(this.lecturer.root.position.z, 7.4);
+      soundEngine.playTrotroHorn();
+      this.triggerBanner('LECTURER FACE-OFF · DODGE HIS EXAM PAPERS!');
+      this.triggerToast('BOSS FACE-OFF! DODGE!', 'red');
+      this.pushHud(true);
     }
 
-    // Update Lecturer projectiles (brief red-lane telegraph windup, then fly ahead down -Z)
+    if (this.bossFaceOff) {
+      // Face-Off mode: lecturer stays clearly visible right behind you and strafes across lanes
+      this.bossFaceOffTimer -= dt;
+      if (this.activeEvent?.kind === 'boss_faceoff') {
+        this.activeEvent.remaining = Math.max(0, this.bossFaceOffTimer);
+      }
+
+      this.bossLaneTimer -= dt;
+      if (this.bossLaneTimer <= 0) {
+        this.bossLaneTimer = 1.3 + this.trackRng() * 1.1;
+        this.bossLane = Math.floor(this.trackRng() * 3);
+      }
+
+      this.lecturer.root.position.z = THREE.MathUtils.damp(this.lecturer.root.position.z, 4.6, 4.2, dt);
+      this.lecturer.root.position.x = THREE.MathUtils.damp(this.lecturer.root.position.x, LANE_X[this.bossLane], 4.8, dt);
+      this.lecturer.root.visible = true;
+      this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
+
+      // Periodically throw telegraphed glowing exam papers straight past the player toward the camera
+      this.lecturerAttackTimer -= dt;
+      if (this.lecturerAttackTimer <= 0) {
+        const baseInterval = Math.max(1.5, 2.35 - (this.bossRound - 1) * 0.22 - (this.speedLevel - 1) * 0.04);
+        this.lecturerAttackTimer = baseInterval + this.trackRng() * 0.45;
+        const primaryLane = this.targetLane;
+        this.bossLane = primaryLane;
+        const attackLanes: number[] = [primaryLane];
+
+        // On later rounds or the final 6 seconds, throw a double-lane barrage (always leaving 1 safe lane!)
+        const allowDouble = this.bossRound >= 2 || this.bossFaceOffTimer < 6;
+        if (allowDouble && this.trackRng() < 0.48) {
+          const otherLanes = [0, 1, 2].filter((l) => l !== primaryLane);
+          attackLanes.push(otherLanes[Math.floor(this.trackRng() * otherLanes.length)]);
+        }
+
+        for (const attackLane of attackLanes) {
+          const projMesh = createLecturerProjectile();
+          projMesh.position.set(LANE_X[attackLane], 1.15, 4.1);
+          this.scene.add(projMesh);
+          const warnMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.9, 8.6),
+            new THREE.MeshBasicMaterial({
+              color: 0xef4444,
+              transparent: true,
+              opacity: 0.36,
+              depthWrite: false,
+            }),
+          );
+          warnMesh.rotation.x = -Math.PI / 2;
+          warnMesh.position.set(LANE_X[attackLane], 0.04, 0.2);
+          this.scene.add(warnMesh);
+          this.projectiles.push({
+            lane: attackLane,
+            z: 4.1,
+            y: 1.15,
+            windup: 0.78,
+            mesh: projMesh,
+            warnMesh,
+            hit: false,
+          });
+        }
+        soundEngine.playTrotroHorn();
+        this.triggerToast(attackLanes.length > 1 ? 'DOUBLE PAPER! DODGE!' : 'EXAM PAPER! DODGE!', 'red');
+      }
+
+      // End Boss Face-Off when timer finishes: lecturer retreats and camera swings back to the track!
+      if (this.bossFaceOffTimer <= 0) {
+        this.bossFaceOff = false;
+        this.bossFaceOffTimer = 0;
+        this.nextBossAt = this.elapsedSeconds + 70;
+        this.nextEventAt = Math.max(this.nextEventAt, this.elapsedSeconds + 24);
+        this.activeEvent = null;
+        this.nextSpawnZ = -48;
+        this.lecturerCloseTimer = 0;
+        for (const proj of this.projectiles) {
+          this.scene.remove(proj.mesh);
+          disposeObject3D(proj.mesh);
+          this.scene.remove(proj.warnMesh);
+          proj.warnMesh.geometry.dispose();
+          (proj.warnMesh.material as THREE.Material).dispose();
+        }
+        this.projectiles = [];
+        const survivedBonus = Math.round(300 * skinMult);
+        this.score += survivedBonus;
+        soundEngine.playNewLeaderFanfare();
+        this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'gold', 20);
+        this.triggerBanner(`FACE-OFF SURVIVED! +${survivedBonus} PTS`);
+        this.triggerToast(`LECTURER RETREATS! +${survivedBonus}`, 'gold');
+        this.pushHud(true);
+      }
+    } else {
+      const lecturerTargetZ = isSpeedBoost ? 11.5 : this.lecturerCloseTimer > 0 ? 1.95 : 11.5;
+      const lecturerDamp = lecturerTargetZ < this.lecturer.root.position.z ? 6.2 : 1.75;
+      this.lecturer.root.position.z = THREE.MathUtils.damp(
+        this.lecturer.root.position.z,
+        lecturerTargetZ,
+        lecturerDamp,
+        dt,
+      );
+      this.lecturer.root.position.x = THREE.MathUtils.damp(
+        this.lecturer.root.position.x,
+        this.playerX * 0.85,
+        6,
+        dt,
+      );
+      this.lecturer.root.visible = this.lecturer.root.position.z <= 8.9;
+      this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
+    }
+
+    // Update Lecturer projectiles (telegraph windup, then fly from behind player toward the front camera -Z)
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i];
       if (proj.windup > 0) {
@@ -3294,14 +3420,14 @@ export class CampusRunnerEngine {
         proj.mesh.position.set(
           LANE_X[proj.lane],
           proj.y + Math.sin(timeSec * 20) * 0.14,
-          this.lecturer.root.position.z - 0.5,
+          Math.max(2.0, this.lecturer.root.position.z - 0.55),
         );
         proj.mesh.rotation.y += dt * 7;
         const warnMat = proj.warnMesh.material as THREE.MeshBasicMaterial;
-        warnMat.opacity = 0.24 + Math.abs(Math.sin(timeSec * 22)) * 0.34;
+        warnMat.opacity = 0.24 + Math.abs(Math.sin(timeSec * 22)) * 0.36;
         continue;
       }
-      proj.z -= dt * (isFreeze ? 9.5 : 16.0);
+      proj.z -= dt * (isFreeze ? 8.5 : 13.8);
       proj.mesh.position.z = proj.z;
       proj.mesh.rotation.y += dt * 11;
       proj.mesh.rotation.z = Math.sin(timeSec * 16) * 0.28;
@@ -3336,7 +3462,16 @@ export class CampusRunnerEngine {
         }
       }
 
-      if (proj.z < -12) {
+      if (proj.z < -8.5) {
+        if (!proj.hit && this.bossFaceOff) {
+          this.bossDodgedCount += 1;
+          this.closeCalls += 1;
+          const dodgePts = Math.round(75 * skinMult);
+          this.score += dodgePts;
+          soundEngine.playCoin();
+          this.triggerToast(`DODGED! +${dodgePts}`, 'green');
+          this.pushHud(true);
+        }
         this.scene.remove(proj.mesh);
         disposeObject3D(proj.mesh);
         this.scene.remove(proj.warnMesh);
@@ -3480,12 +3615,14 @@ export class CampusRunnerEngine {
       chunk.rightSign.visible = true;
     }
 
-    // Spawn ahead (seeded deterministically in Race Mode so everyone runs the same track!)
-    this.nextSpawnZ += moveZ;
-    while (this.nextSpawnZ > -105) {
-      this.spawnWave(this.nextSpawnZ);
-      const waveSpacing = Math.max(13.8, 17.6 - (this.speedLevel - 1) * 0.55);
-      this.nextSpawnZ -= waveSpacing + this.trackRng() * 3.8;
+    // Spawn ahead (paused during Lecturer Boss Face-Off for a clean 1v1 dodge arena!)
+    if (!this.bossFaceOff) {
+      this.nextSpawnZ += moveZ;
+      while (this.nextSpawnZ > -105) {
+        this.spawnWave(this.nextSpawnZ);
+        const waveSpacing = Math.max(13.8, 17.6 - (this.speedLevel - 1) * 0.55);
+        this.nextSpawnZ -= waveSpacing + this.trackRng() * 3.8;
+      }
     }
 
     // Update & check Obstacles
@@ -3695,8 +3832,9 @@ export class CampusRunnerEngine {
       }
     }
 
-    // Camera follow behind player with smooth damping, speed FOV, and hit shake
-    const targetFov = 62 + THREE.MathUtils.clamp((effectiveSpeed - BASE_SPEED) * 0.62, -2, 18);
+    // Camera follow behind player with smooth damping, aspect-aware speed FOV, and hit shake
+    const aspectBoost = this.camera.aspect < 1 ? THREE.MathUtils.clamp((1 - this.camera.aspect) * 18, 0, 12) : 0;
+    const targetFov = 62 + aspectBoost + THREE.MathUtils.clamp((effectiveSpeed - BASE_SPEED) * 0.62, -2, 16);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
       this.camera.updateProjectionMatrix();
@@ -3711,9 +3849,20 @@ export class CampusRunnerEngine {
       shakeY = (Math.random() - 0.5) * mag;
     }
 
-    _camTarget.set(this.playerX * 0.72 + shakeX, 4.35 + this.playerY * 0.45 + shakeY, 7.6);
+    // Smoothly swing camera between chase view (behind player) and Sonic-style Face-Off view (in front of player)
+    this.cameraFlipBlend = THREE.MathUtils.damp(this.cameraFlipBlend, this.bossFaceOff ? 1 : 0, 3.2, dt);
+    const fb = this.cameraFlipBlend;
+    const arcX = Math.sin(fb * Math.PI) * 4.4;
+    const camX = THREE.MathUtils.lerp(this.playerX * 0.72, this.playerX * 0.52, fb) + arcX + shakeX;
+    const camY = THREE.MathUtils.lerp(4.35 + this.playerY * 0.45, 3.35 + this.playerY * 0.35, fb) + shakeY;
+    const camZ = THREE.MathUtils.lerp(7.6, -7.2, fb);
+    const lookX = THREE.MathUtils.lerp(this.playerX * 0.55, this.playerX * 0.38, fb);
+    const lookY = THREE.MathUtils.lerp(1.55 + this.playerY * 0.35, 1.45 + this.playerY * 0.25, fb);
+    const lookZ = THREE.MathUtils.lerp(-10, 5.2, fb);
+
+    _camTarget.set(camX, camY, camZ);
     this.camera.position.lerp(_camTarget, 1 - Math.exp(-9 * dt));
-    _lookTarget.set(this.playerX * 0.55, 1.55 + this.playerY * 0.35, -10);
+    _lookTarget.set(lookX, lookY, lookZ);
     this.camera.lookAt(_lookTarget);
 
     this.pushHud(false);
@@ -4785,7 +4934,13 @@ export class CampusRunnerEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 
+    if (this.orientationTimer !== null) {
+      window.clearTimeout(this.orientationTimer);
+      this.orientationTimer = null;
+    }
     window.removeEventListener('resize', this.handleResizeBound);
+    window.removeEventListener('orientationchange', this.handleOrientationChangeBound);
+    window.visualViewport?.removeEventListener('resize', this.handleResizeBound);
     window.removeEventListener('keydown', this.handleKeyDownBound);
     document.removeEventListener('visibilitychange', this.handleVisibilityChangeBound);
     const canvas = this.renderer.domElement;
