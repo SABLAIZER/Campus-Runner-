@@ -516,14 +516,18 @@ function CampusRunnerApp() {
   const handleMusicVolumeChange = (volume: number) => {
     soundEngine.unlock();
     soundEngine.setMusicVolume(volume);
-    soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    if (hud.phase !== 'gameover') {
+      soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    }
     setAudioSettings(soundEngine.getSettings());
   };
 
   const handleTrackChange = (trackId: MusicTrackId) => {
     soundEngine.unlock();
     soundEngine.setTrack(trackId);
-    soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    if (hud.phase !== 'gameover') {
+      soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    }
     setAudioSettings(soundEngine.getSettings());
     soundEngine.playUiClick();
   };
@@ -531,7 +535,9 @@ function CampusRunnerApp() {
   const handleNextTrack = () => {
     soundEngine.unlock();
     soundEngine.nextTrack();
-    soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    if (hud.phase !== 'gameover') {
+      soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    }
     setAudioSettings(soundEngine.getSettings());
     soundEngine.playUiClick();
   };
@@ -545,7 +551,11 @@ function CampusRunnerApp() {
   const handleCustomFileSelect = (file: File) => {
     soundEngine.unlock();
     soundEngine.loadCustomAudio(file);
-    soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    if (hud.phase !== 'gameover') {
+      soundEngine.startMusic(hud.phase === 'playing' ? 'play' : 'menu');
+    } else {
+      soundEngine.stopMusic();
+    }
     setAudioSettings(soundEngine.getSettings());
   };
 

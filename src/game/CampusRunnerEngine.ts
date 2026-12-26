@@ -3203,7 +3203,7 @@ export class CampusRunnerEngine {
       if (this.lecturer.root.position.z > 5.0) {
         this.lecturer.root.position.set(this.playerX * 0.85, 0, 4.6);
       }
-      soundEngine.setMusicMode('menu');
+      soundEngine.stopMusic();
       soundEngine.playGameOver();
       if (this.score > this.bestScore) {
         this.bestScore = this.score;
