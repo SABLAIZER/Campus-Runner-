@@ -1099,12 +1099,32 @@ class SoundEngine {
     }, track.stepMs);
   }
 
-  public startMusic(mode: MusicMode = 'play'): void {
+  public startMusic(mode: MusicMode = 'play', restartFromStart = false): void {
     const modeChanged = this.musicMode !== mode;
     this.musicMode = mode;
     this.musicActive = true;
     this.musicPaused = false;
     this.ensureContext(true);
+
+    if (restartFromStart) {
+      this.musicStep = 0;
+      this.currentLyric = TRACK_MAP[this.settings.trackId].lyrics[0]?.text ?? '';
+      if (this.trackAudioEl) {
+        try {
+          this.trackAudioEl.currentTime = 0;
+        } catch {
+          // Ignore seek errors before metadata is loaded
+        }
+      }
+      if (this.customAudioEl && this.customAudioActive) {
+        try {
+          this.customAudioEl.currentTime = 0;
+        } catch {
+          // Ignore seek errors before metadata is loaded
+        }
+      }
+    }
+
     this.applyGainLevels();
     if (this.customAudioActive || this.isAudioTrackActive()) {
       if (this.musicTimer !== null) {
@@ -1118,7 +1138,7 @@ class SoundEngine {
     if (!this.currentLyric) {
       this.currentLyric = TRACK_MAP[this.settings.trackId].lyrics[0]?.text ?? '';
     }
-    if (this.musicTimer === null) {
+    if (this.musicTimer === null || restartFromStart) {
       this.restartMusicScheduler();
     } else if (modeChanged) {
       this.applyGainLevels();
@@ -1143,9 +1163,24 @@ class SoundEngine {
     this.musicActive = false;
     this.musicPaused = false;
     this.musicStep = 0;
+    this.currentLyric = TRACK_MAP[this.settings.trackId].lyrics[0]?.text ?? '';
     if (this.musicTimer !== null) {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;
+    }
+    if (this.trackAudioEl) {
+      try {
+        this.trackAudioEl.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata is loaded
+      }
+    }
+    if (this.customAudioEl && this.customAudioActive) {
+      try {
+        this.customAudioEl.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata is loaded
+      }
     }
     this.applyGainLevels();
     this.emitNowPlaying();

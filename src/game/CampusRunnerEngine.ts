@@ -1565,7 +1565,7 @@ export class CampusRunnerEngine {
     this.lecturer.root.position.set(0, 0, 3.0);
     this.paused = false;
     this.phase = 'playing';
-    soundEngine.startMusic('play');
+    soundEngine.startMusic('play', true);
     this.triggerBanner('RUN! DODGE THE LECTURER!');
     this.pushHud(true);
   }
@@ -1653,7 +1653,7 @@ export class CampusRunnerEngine {
     this.lecturer.root.position.set(0, 0, 3.1);
     this.paused = false;
     this.phase = 'playing';
-    soundEngine.startMusic('play');
+    soundEngine.startMusic('play', true);
     this.triggerBanner('RACE STARTED! OUTRUN EVERYONE!');
     this.pushHud(true);
   }
