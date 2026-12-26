@@ -1,9 +1,11 @@
-export type UpgradeKind = 'speed' | 'magnet' | 'freeze';
+export type UpgradeKind = 'speed' | 'magnet' | 'freeze' | 'shield' | 'hoverboard';
 
 export interface PowerUpUpgradeState {
   speed: number; // 1..5
   magnet: number; // 1..5
   freeze: number; // 1..5
+  shield: number; // 1..5
+  hoverboard: number; // 1..5
 }
 
 export const MAX_UPGRADE_LEVEL = 5;
@@ -12,6 +14,8 @@ export const UPGRADE_COSTS = [0, 50, 100, 175, 275] as const;
 export const SPEED_DURATIONS = [7.0, 9.0, 11.0, 13.0, 15.0] as const;
 export const MAGNET_DURATIONS = [10.0, 12.5, 15.0, 17.5, 20.0] as const;
 export const FREEZE_DURATIONS = [7.0, 9.0, 11.0, 13.0, 15.0] as const;
+export const SHIELD_DURATIONS = [10.0, 12.5, 15.0, 18.0, 22.0] as const;
+export const HOVERBOARD_DURATIONS = [11.0, 13.5, 16.0, 19.0, 23.0] as const;
 
 export type MissionDifficulty = 'easy' | 'exciting' | 'hard';
 export type MissionMetric =
@@ -213,7 +217,7 @@ function pickDailySet(dateKey: string): {
 }
 
 export function loadPowerUpUpgrades(): PowerUpUpgradeState {
-  const fallback: PowerUpUpgradeState = { speed: 1, magnet: 1, freeze: 1 };
+  const fallback: PowerUpUpgradeState = { speed: 1, magnet: 1, freeze: 1, shield: 1, hoverboard: 1 };
   try {
     const raw = localStorage.getItem(UPGRADES_KEY);
     if (!raw) return fallback;
@@ -226,6 +230,8 @@ export function loadPowerUpUpgrades(): PowerUpUpgradeState {
       speed: clamp(parsed.speed),
       magnet: clamp(parsed.magnet),
       freeze: clamp(parsed.freeze),
+      shield: clamp(parsed.shield),
+      hoverboard: clamp(parsed.hoverboard),
     };
   } catch {
     return fallback;
@@ -249,6 +255,8 @@ export function getPowerUpDuration(kind: UpgradeKind, level?: number): number {
   const lv = Math.max(1, Math.min(MAX_UPGRADE_LEVEL, level ?? loadPowerUpUpgrades()[kind]));
   if (kind === 'speed') return SPEED_DURATIONS[lv - 1];
   if (kind === 'magnet') return MAGNET_DURATIONS[lv - 1];
+  if (kind === 'shield') return SHIELD_DURATIONS[lv - 1];
+  if (kind === 'hoverboard') return HOVERBOARD_DURATIONS[lv - 1];
   return FREEZE_DURATIONS[lv - 1];
 }
 

@@ -175,6 +175,16 @@
           "type": "integer",
           "description": "Maximum players allowed in the room (4)."
         },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the room is discoverable in public quick-match lobbies."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Optional display name of the room host shown in public lobby browser.",
+          "minLength": 1,
+          "maxLength": 24
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

@@ -1,7 +1,7 @@
 import { SkinId } from './skins';
 
 export type RaceStatus = 'lobby' | 'countdown' | 'racing' | 'finished';
-export type RacePowerUpKind = 'speed' | 'magnet' | 'freeze' | null;
+export type RacePowerUpKind = 'speed' | 'magnet' | 'freeze' | 'shield' | 'hoverboard' | null;
 
 export interface RacePlayerSummary {
   id: string;
@@ -26,7 +26,16 @@ export interface RaceRoomSnapshot {
   startedAt: number | null;
   winnerId: string | null;
   maxPlayers: number;
+  isPublic?: boolean;
   players: RacePlayerSummary[];
+}
+
+export interface PublicRaceRoomSummary {
+  code: string;
+  hostName: string;
+  playerCount: number;
+  maxPlayers: number;
+  status: RaceStatus;
 }
 
 export interface RunnerTelemetryPayload {
@@ -50,13 +59,16 @@ export interface RemoteRunnerUpdate extends RunnerTelemetryPayload {
 export type ServerToClientMessage =
   | { type: 'welcome'; playerId: string }
   | { type: 'room_state'; room: RaceRoomSnapshot }
+  | { type: 'public_rooms'; rooms: PublicRaceRoomSummary[] }
   | { type: 'runner_update'; runner: RemoteRunnerUpdate }
   | { type: 'room_closed'; reason: string }
   | { type: 'error'; message: string };
 
 export type ClientToServerMessage =
-  | { type: 'create_room'; name: string; skin: SkinId }
+  | { type: 'create_room'; name: string; skin: SkinId; isPublic?: boolean }
   | { type: 'join_room'; code: string; name: string; skin: SkinId }
+  | { type: 'quick_match'; name: string; skin: SkinId }
+  | { type: 'list_public_rooms' }
   | { type: 'update_profile'; name: string; skin: SkinId }
   | { type: 'set_ready'; ready: boolean }
   | { type: 'start_race' }

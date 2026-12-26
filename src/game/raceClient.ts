@@ -10,11 +10,13 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import type {
   ClientToServerMessage,
+  PublicRaceRoomSummary,
   RacePlayerSummary,
   RacePowerUpKind,
   RaceRoomSnapshot,
@@ -30,6 +32,7 @@ export type RaceTransport = 'ws' | 'cloud';
 export interface RaceClientCallbacks {
   onWelcome?: (playerId: string) => void;
   onRoomState?: (room: RaceRoomSnapshot) => void;
+  onPublicRooms?: (rooms: PublicRaceRoomSummary[]) => void;
   onRunnerUpdate?: (runner: RemoteRunnerUpdate) => void;
   onError?: (message: string, needsAuth?: boolean) => void;
   onConnectionChange?: (connected: boolean) => void;
@@ -52,6 +55,8 @@ interface CloudRoomDoc {
   startedAt: number | null;
   winnerId: string | null;
   maxPlayers: number;
+  isPublic?: boolean;
+  hostName?: string;
 }
 
 interface CloudPlayerDoc extends RacePlayerSummary {
@@ -88,7 +93,7 @@ function clampNum(raw: unknown, min: number, max: number, fallback: number): num
 }
 
 function sanitizePowerUp(raw: unknown): RacePowerUpKind {
-  if (raw === 'speed' || raw === 'magnet' || raw === 'freeze') return raw;
+  if (raw === 'speed' || raw === 'magnet' || raw === 'freeze' || raw === 'shield' || raw === 'hoverboard') return raw;
   return null;
 }
 
@@ -211,6 +216,8 @@ export class RaceClient {
             this.callbacks.onWelcome?.(msg.playerId);
           } else if (msg.type === 'room_state') {
             this.callbacks.onRoomState?.(msg.room);
+          } else if (msg.type === 'public_rooms') {
+            this.callbacks.onPublicRooms?.(msg.rooms);
           } else if (msg.type === 'runner_update') {
             this.callbacks.onRunnerUpdate?.(msg.runner);
           } else if (msg.type === 'error') {
@@ -383,6 +390,7 @@ export class RaceClient {
       startedAt: room.startedAt,
       winnerId: room.winnerId,
       maxPlayers: MAX_PLAYERS,
+      isPublic: Boolean(room.isPublic),
       players: playerList.map((p) => ({
         id: p.id,
         name: p.name,
@@ -445,6 +453,8 @@ export class RaceClient {
           startedAt: data.startedAt ?? null,
           winnerId: data.winnerId ?? null,
           maxPlayers: data.maxPlayers ?? MAX_PLAYERS,
+          isPublic: Boolean(data.isPublic),
+          hostName: data.hostName,
         };
         this.cloudLastSeed = data.seed;
 
@@ -556,10 +566,64 @@ export class RaceClient {
 
   // ---------- PUBLIC UNIFIED API ----------
 
-  public async createRoom(name: string, skin: SkinId): Promise<void> {
+  public async listPublicRooms(): Promise<PublicRaceRoomSummary[]> {
     const mode = await this.connect();
     if (mode === 'ws') {
-      this.sendWs({ type: 'create_room', name, skin });
+      this.sendWs({ type: 'list_public_rooms' });
+      return [];
+    }
+    const uid = getVerifiedUid();
+    if (!uid) throw new RaceAuthRequiredError();
+
+    try {
+      const q = query(
+        collection(db, RACE_ROOMS_COLLECTION),
+        where('isPublic', '==', true),
+        where('status', '==', 'lobby'),
+        limit(10),
+      );
+      const snap = await getDocs(q);
+      const out: PublicRaceRoomSummary[] = [];
+      for (const roomDoc of snap.docs) {
+        const d = roomDoc.data() as CloudRoomDoc;
+        const pSnap = await getDocs(
+          query(collection(db, RACE_ROOMS_COLLECTION, d.code, 'players'), limit(MAX_PLAYERS)),
+        );
+        if (pSnap.size > 0 && pSnap.size < MAX_PLAYERS) {
+          out.push({
+            code: d.code,
+            hostName: sanitizeName(d.hostName || 'Runner'),
+            playerCount: pSnap.size,
+            maxPlayers: MAX_PLAYERS,
+            status: d.status,
+          });
+        }
+      }
+      this.callbacks.onPublicRooms?.(out);
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  public async quickMatch(name: string, skin: SkinId): Promise<void> {
+    const mode = await this.connect();
+    if (mode === 'ws') {
+      this.sendWs({ type: 'quick_match', name, skin });
+      return;
+    }
+    const open = await this.listPublicRooms();
+    if (open.length > 0) {
+      await this.joinRoom(open[0].code, name, skin);
+      return;
+    }
+    await this.createRoom(name, skin, true);
+  }
+
+  public async createRoom(name: string, skin: SkinId, isPublic = false): Promise<void> {
+    const mode = await this.connect();
+    if (mode === 'ws') {
+      this.sendWs({ type: 'create_room', name, skin, isPublic });
       return;
     }
 
@@ -594,6 +658,8 @@ export class RaceClient {
         startedAt: null,
         winnerId: null,
         maxPlayers: MAX_PLAYERS,
+        isPublic: Boolean(isPublic),
+        hostName: sanitizeName(name),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

@@ -262,6 +262,8 @@ service cloud.firestore {
           'startedAt',
           'winnerId',
           'maxPlayers',
+          'isPublic',
+          'hostName',
           'createdAt',
           'updatedAt'
         ])
@@ -280,6 +282,8 @@ service cloud.firestore {
         && (data.winnerId == null || (data.winnerId is string && isValidId(data.winnerId)))
         && data.maxPlayers is int
         && data.maxPlayers == 4
+        && (!('isPublic' in data) || data.isPublic is bool)
+        && (!('hostName' in data) || (data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -359,7 +363,7 @@ service cloud.firestore {
         && data.y >= 0
         && data.y <= 8
         && data.sliding is bool
-        && (data.powerUp == null || (data.powerUp is string && data.powerUp in ['speed', 'magnet', 'freeze']))
+        && (data.powerUp == null || (data.powerUp is string && data.powerUp in ['speed', 'magnet', 'freeze', 'shield', 'hoverboard']))
         && data.powerUpSeq is int
         && data.powerUpSeq >= 0
         && data.powerUpSeq <= 100000
@@ -370,9 +374,11 @@ service cloud.firestore {
     }
 
     match /raceRooms/{roomCode} {
-      // Get by exact room code only; listing rooms is disallowed
+      // Get by exact room code, or list ONLY open public lobby rooms for quick match
       allow get: if isSignedIn() && isValidRoomCode(roomCode);
-      allow list: if false;
+      allow list: if isSignedIn()
+        && resource.data.isPublic == true
+        && resource.data.status == 'lobby';
 
       allow create: if isSignedIn()
         && request.auth.token.email_verified == true

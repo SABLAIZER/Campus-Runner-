@@ -5,11 +5,15 @@ import {
   CharacterRig,
   createAkuafoHall,
   createCampusGate,
+  createCampusZoneLandmark,
   createCoinCollectible,
   createCoinMagnetCollectible,
   createEnergyDrinkCollectible,
   createGhanaFlag,
+  createHoverboardCollectible,
+  createHoverboardMesh,
   createLectureHall,
+  createLecturerProjectile,
   createLecturerRig,
   createLowBarrierObstacle,
   createPalmTree,
@@ -18,6 +22,7 @@ import {
   createPotholeObstacle,
   createPureWaterCollectible,
   createRoadsideShrub,
+  createShieldCollectible,
   createSpectatorStudent,
   createStormGrate,
   createStreetLamp,
@@ -58,7 +63,8 @@ export type GamePhase = 'start' | 'playing' | 'gameover';
 export type WeatherKind = 'clear' | 'rain' | 'harmattan';
 
 export type ObstacleKind = 'trotro' | 'wooden_barrier' | 'pothole' | 'low_barrier';
-export type PowerUpKind = 'speed' | 'magnet' | 'freeze';
+export type PowerUpKind = 'speed' | 'magnet' | 'freeze' | 'shield' | 'hoverboard';
+export type RunEventKind = 'exam_rush' | 'night_mode';
 export type CollectibleKind =
   | 'coin'
   | 'past_questions'
@@ -66,7 +72,17 @@ export type CollectibleKind =
   | 'energy_drink'
   | 'coin_magnet'
   | 'time_freeze'
+  | 'shield'
+  | 'hoverboard'
   | 'gift_box';
+
+export interface ActiveEventHud {
+  kind: RunEventKind;
+  label: string;
+  bonusLabel: string;
+  remaining: number;
+  duration: number;
+}
 
 export interface RunFinishedSummary {
   bestScore: number;
@@ -79,6 +95,7 @@ export interface RunFinishedSummary {
   trotrosDodged: number;
   obstaclesDodged: number;
   giftsOpened: number;
+  closeCalls: number;
   campusReached: string | null;
   selectedSkin: SkinId;
 }
@@ -107,6 +124,10 @@ export interface HudSnapshot {
   bestScore: number;
   currentCampus: string | null;
   eventBanner: string | null;
+  activeEvent: ActiveEventHud | null;
+  closeCalls: number;
+  spectateTargetName: string | null;
+  canSpectate: boolean;
   pickupToast: { id: number; text: string; color: 'gold' | 'green' | 'blue' | 'red' } | null;
   heldPowerUps: PowerUpKind[];
   activePowerUps: ActivePowerUpHud[];
@@ -126,6 +147,16 @@ interface ActiveObstacle {
   moving: boolean;
   extraSpeed: number;
   honked: boolean;
+  nearMissChecked?: boolean;
+}
+
+interface ActiveProjectile {
+  lane: number;
+  z: number;
+  y: number;
+  mesh: THREE.Group;
+  warnMesh: THREE.Mesh;
+  hit: boolean;
 }
 
 interface ActiveCollectible {
@@ -146,6 +177,7 @@ interface CampusChunk {
   palmCrowns: THREE.Group[];
   leftSign: THREE.Mesh;
   rightSign: THREE.Mesh;
+  landmark: THREE.Group | null;
   appliedZoneIndex: number | null;
 }
 
@@ -595,10 +627,22 @@ export class CampusRunnerEngine {
   private activeSpeed: { remaining: number; duration: number; charges: number } | null = null;
   private activeMagnet: { remaining: number; duration: number } | null = null;
   private activeFreeze: { remaining: number; duration: number } | null = null;
+  private activeShield: { remaining: number; duration: number } | null = null;
+  private activeHoverboard: { remaining: number; duration: number } | null = null;
   private speedTrailTimer = 0;
   private speedAuraRing!: THREE.Mesh;
   private magnetAuraRing!: THREE.Mesh;
   private freezeAuraRing!: THREE.Mesh;
+  private shieldAuraBubble!: THREE.Mesh;
+  private hoverboardMesh!: THREE.Group;
+  private activeEvent: ActiveEventHud | null = null;
+  private nextEventAt = 34;
+  private eventToggle = 0;
+  private nightEventBlend = 0;
+  private lecturerAttackTimer = 3.2;
+  private projectiles: ActiveProjectile[] = [];
+  private closeCalls = 0;
+  private spectateTargetId: string | null = null;
   private powerUpsUsed = 0;
   private runTrotrosDodged = 0;
   private runObstaclesDodged = 0;
@@ -941,6 +985,25 @@ export class CampusRunnerEngine {
     this.freezeAuraRing.visible = false;
     this.scene.add(this.freezeAuraRing);
 
+    // Translucent Shield energy bubble
+    this.shieldAuraBubble = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1.18, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.24,
+        wireframe: false,
+        depthWrite: false,
+      }),
+    );
+    this.shieldAuraBubble.visible = false;
+    this.scene.add(this.shieldAuraBubble);
+
+    // Neon Campus Hoverboard under player's feet
+    this.hoverboardMesh = createHoverboardMesh();
+    this.hoverboardMesh.visible = false;
+    this.scene.add(this.hoverboardMesh);
+
     // Locker room turntable stage under the character's feet
     this.previewPad = new THREE.Mesh(
       new THREE.CylinderGeometry(0.92, 0.98, 0.04, 36),
@@ -1189,6 +1252,7 @@ export class CampusRunnerEngine {
         palmCrowns,
         leftSign,
         rightSign,
+        landmark: null,
         appliedZoneIndex: null,
       });
     }
@@ -1384,6 +1448,45 @@ export class CampusRunnerEngine {
     });
     this.swapPlayerLoadout(this.selectedCharacter, this.selectedOutfit);
     this.pushHud(true);
+  }
+
+  public selectOutfit(skinId: SkinId): boolean {
+    if (this.authLocked) return false;
+    soundEngine.unlock();
+    const skin = CHARACTER_SKINS.find((s) => s.id === skinId);
+    if (!skin || !isOutfitId(skinId)) return false;
+
+    const alreadyUnlocked = this.unlockedSkins.includes(skinId);
+    if (alreadyUnlocked) {
+      soundEngine.playEquip();
+    } else {
+      if (this.bankedCoins < skin.cost) return false;
+      this.bankedCoins -= skin.cost;
+      this.unlockedSkins = [...this.unlockedSkins, skinId];
+      soundEngine.playUnlock();
+      this.spawnBurst(this.playerX, this.playerY + 1.1, 0, 'gold', 16);
+    }
+
+    this.selectedOutfit = skinId === this.selectedCharacter ? 'none' : skinId;
+
+    saveLoadoutState({
+      characterId: this.selectedCharacter,
+      outfitId: this.selectedOutfit,
+    });
+    saveSkinSaveState({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+    this.onSkinChangedCallback?.({
+      bankedCoins: this.bankedCoins,
+      unlockedSkins: this.unlockedSkins,
+      selectedSkin: this.selectedSkin,
+    });
+
+    this.swapPlayerLoadout(this.selectedCharacter, this.selectedOutfit);
+    this.pushHud(true);
+    return true;
   }
 
   public selectOrUnlockSkin(skinId: SkinId): boolean {
@@ -1592,10 +1695,24 @@ export class CampusRunnerEngine {
   public endRace(): void {
     this.raceActive = false;
     this.raceGridPreview = false;
+    this.spectateTargetId = null;
     this.trackRng = Math.random;
     this.raceOnState = undefined;
     this.raceOnEliminated = undefined;
     this.clearRemoteRunners();
+  }
+
+  public cycleSpectator(): void {
+    if (!this.raceActive || this.phase !== 'gameover') return;
+    const alive = Array.from(this.remoteRunners.values()).filter((r) => r.alive);
+    if (alive.length === 0) {
+      this.spectateTargetId = null;
+      this.pushHud(true);
+      return;
+    }
+    const idx = alive.findIndex((r) => r.id === this.spectateTargetId);
+    this.spectateTargetId = alive[(idx + 1) % alive.length].id;
+    this.pushHud(true);
   }
 
   private clearRemoteRunners(): void {
@@ -1730,13 +1847,27 @@ export class CampusRunnerEngine {
     }
     this.campusGates = [];
 
-    // Reset chunk positions & hide all hall/hostel signs until entering an area
+    for (const proj of this.projectiles) {
+      this.scene.remove(proj.mesh);
+      disposeObject3D(proj.mesh);
+      this.scene.remove(proj.warnMesh);
+      proj.warnMesh.geometry.dispose();
+      (proj.warnMesh.material as THREE.Material).dispose();
+    }
+    this.projectiles = [];
+
+    // Reset chunk positions & hide all hall/hostel signs and landmarks until entering an area
     for (let i = 0; i < this.chunks.length; i++) {
       const z = CHUNK_LEN - i * CHUNK_LEN;
       this.chunks[i].z = z;
       this.chunks[i].group.position.z = z;
       this.chunks[i].leftSign.visible = false;
       this.chunks[i].rightSign.visible = false;
+      if (this.chunks[i].landmark) {
+        this.chunks[i].group.remove(this.chunks[i].landmark!);
+        disposeObject3D(this.chunks[i].landmark!);
+        this.chunks[i].landmark = null;
+      }
       this.chunks[i].appliedZoneIndex = null;
     }
 
@@ -1758,6 +1889,7 @@ export class CampusRunnerEngine {
     this.slideTimer = 0;
     this.invulnTimer = 0;
     this.lecturerCloseTimer = 0;
+    this.lecturerAttackTimer = 3.2;
     this.shakeTimer = 0;
     this.nextSpawnZ = -44;
     this.wavesSinceWater = 0;
@@ -1769,10 +1901,20 @@ export class CampusRunnerEngine {
     this.activeSpeed = null;
     this.activeMagnet = null;
     this.activeFreeze = null;
+    this.activeShield = null;
+    this.activeHoverboard = null;
+    this.activeEvent = null;
+    this.nextEventAt = 34;
+    this.eventToggle = 0;
+    this.nightEventBlend = 0;
+    this.closeCalls = 0;
+    this.spectateTargetId = null;
     this.speedTrailTimer = 0;
     this.speedAuraRing.visible = false;
     this.magnetAuraRing.visible = false;
     this.freezeAuraRing.visible = false;
+    this.shieldAuraBubble.visible = false;
+    this.hoverboardMesh.visible = false;
     this.powerUpsUsed = 0;
     this.runTrotrosDodged = 0;
     this.runObstaclesDodged = 0;
@@ -1898,6 +2040,8 @@ export class CampusRunnerEngine {
       const inactiveIdx = this.heldPowerUps.findIndex((p) => {
         if (p === 'speed') return this.activeSpeed === null;
         if (p === 'magnet') return this.activeMagnet === null;
+        if (p === 'shield') return this.activeShield === null;
+        if (p === 'hoverboard') return this.activeHoverboard === null;
         return this.activeFreeze === null;
       });
       pickIdx = inactiveIdx >= 0 ? inactiveIdx : 0;
@@ -1909,7 +2053,7 @@ export class CampusRunnerEngine {
     this.powerUpsUsed += 1;
 
     soundEngine.unlock();
-    soundEngine.playPowerUpActivate(kind);
+    soundEngine.playPowerUpActivate(kind === 'shield' ? 'magnet' : kind === 'hoverboard' ? 'speed' : kind);
 
     if (kind === 'speed') {
       if (this.activeSpeed) {
@@ -1953,6 +2097,43 @@ export class CampusRunnerEngine {
       }
       this.racePowerUpSeq += 1;
       this.spawnPowerUpActivationEffect('magnet');
+    } else if (kind === 'shield') {
+      if (this.activeShield) {
+        const nextRemaining = Math.min(baseDuration * 1.5, this.activeShield.remaining + baseDuration * 0.7);
+        this.activeShield = {
+          remaining: nextRemaining,
+          duration: Math.max(this.activeShield.duration, nextRemaining),
+        };
+        this.triggerToast('SHIELD EXTENDED!', 'green');
+      } else {
+        this.activeShield = {
+          remaining: baseDuration,
+          duration: baseDuration,
+        };
+        this.triggerToast('SHIELD BUBBLE!', 'green');
+        this.triggerBanner('SHIELD ACTIVE! BLOCKS 1 FULL HIT!');
+      }
+      this.racePowerUpSeq += 1;
+      this.spawnPowerUpActivationEffect('shield');
+    } else if (kind === 'hoverboard') {
+      if (this.activeHoverboard) {
+        const nextRemaining = Math.min(baseDuration * 1.5, this.activeHoverboard.remaining + baseDuration * 0.7);
+        this.activeHoverboard = {
+          remaining: nextRemaining,
+          duration: Math.max(this.activeHoverboard.duration, nextRemaining),
+        };
+        this.triggerToast('HOVERBOARD EXTENDED!', 'gold');
+      } else {
+        this.activeHoverboard = {
+          remaining: baseDuration,
+          duration: baseDuration,
+        };
+        this.triggerToast('HOVERBOARD!', 'gold');
+        this.triggerBanner('GLIDE OVER POTHOLES · CRASH GUARD!');
+      }
+      this.shakeTimer = 0.16;
+      this.racePowerUpSeq += 1;
+      this.spawnPowerUpActivationEffect('hoverboard');
     } else {
       if (this.activeFreeze) {
         const nextRemaining = Math.min(baseDuration * 1.6, this.activeFreeze.remaining + baseDuration * 0.75);
@@ -2202,24 +2383,24 @@ export class CampusRunnerEngine {
       return;
     }
 
-    // 2. Spaced-out power-ups so players don't collect 5 in a row
+    // 2. Spaced-out power-ups (Speed, Magnet, Freeze, Shield, Hoverboard)
     const powerUpDue =
       this.wavesSincePowerUp >= POWERUP_MIN_WAVES && this.timeSincePowerUp >= POWERUP_MIN_SECONDS;
-    if (powerUpDue && rng() < 0.26) {
+    if (powerUpDue && rng() < 0.30) {
       const r = rng();
       let kind: CollectibleKind;
-      if (this.speedLevel >= 2) {
-        kind = r < 0.34 ? 'energy_drink' : r < 0.66 ? 'coin_magnet' : 'time_freeze';
-      } else {
-        kind = r < 0.4 ? 'energy_drink' : r < 0.76 ? 'coin_magnet' : 'time_freeze';
-      }
+      if (r < 0.22) kind = 'energy_drink';
+      else if (r < 0.44) kind = 'coin_magnet';
+      else if (r < 0.62) kind = 'time_freeze';
+      else if (r < 0.82) kind = 'shield';
+      else kind = 'hoverboard';
       this.addCollectible(kind, lane, 1.15, z);
       this.wavesSincePowerUp = 0;
       this.timeSincePowerUp = 0;
     } else if (this.wavesSinceWater >= 6 && rng() < waterChance) {
       this.addCollectible('pure_water', lane, 1.05, z);
       this.wavesSinceWater = 0;
-    } else if (rng() < 0.22) {
+    } else if (rng() < (this.activeEvent?.kind === 'exam_rush' ? 0.44 : 0.22)) {
       this.addCollectible('past_questions', lane, 1.1, z);
     }
   }
@@ -2232,6 +2413,8 @@ export class CampusRunnerEngine {
     else if (kind === 'energy_drink') mesh = createEnergyDrinkCollectible();
     else if (kind === 'coin_magnet') mesh = createCoinMagnetCollectible();
     else if (kind === 'time_freeze') mesh = createTimeFreezeCollectible();
+    else if (kind === 'shield') mesh = createShieldCollectible();
+    else if (kind === 'hoverboard') mesh = createHoverboardCollectible();
     else mesh = createGiftBoxCollectible();
 
     mesh.position.set(LANE_X[lane], y, z);
@@ -2281,21 +2464,41 @@ export class CampusRunnerEngine {
 
   private spawnPowerUpActivationEffect(kind: PowerUpKind): void {
     const primaryHex =
-      kind === 'speed' ? 0x22d3ee : kind === 'magnet' ? 0xfbbf24 : 0x38bdf8;
+      kind === 'speed'
+        ? 0x22d3ee
+        : kind === 'magnet'
+          ? 0xfbbf24
+          : kind === 'shield'
+            ? 0x34d399
+            : kind === 'hoverboard'
+              ? 0xfacc15
+              : 0x38bdf8;
     const secondaryHex =
-      kind === 'speed' ? 0xa3e635 : kind === 'magnet' ? 0xfb7185 : 0xe0f2fe;
+      kind === 'speed'
+        ? 0xa3e635
+        : kind === 'magnet'
+          ? 0xfb7185
+          : kind === 'shield'
+            ? 0x6ee7b7
+            : kind === 'hoverboard'
+              ? 0x22d3ee
+              : 0xe0f2fe;
     const primaryMat =
       kind === 'speed'
         ? this.cyanSparkMat
-        : kind === 'magnet'
+        : kind === 'magnet' || kind === 'hoverboard'
           ? this.goldSparkMat
-          : this.iceSparkMat;
+          : kind === 'shield'
+            ? this.greenPartMat
+            : this.iceSparkMat;
     const accentMat =
-      kind === 'speed'
+      kind === 'speed' || kind === 'shield'
         ? this.limeSparkMat
         : kind === 'magnet'
           ? this.roseSparkMat
-          : this.whiteSparkMat;
+          : kind === 'hoverboard'
+            ? this.cyanSparkMat
+            : this.whiteSparkMat;
 
     // Anchor delta tracking to current runner position so bursts follow lane changes smoothly
     this.prevBurstPlayerX = this.playerX;
@@ -2493,7 +2696,15 @@ export class CampusRunnerEngine {
     scaleMult = 1,
   ): void {
     const primaryHex =
-      kind === 'speed' ? 0x22d3ee : kind === 'magnet' ? 0xfbbf24 : 0x38bdf8;
+      kind === 'speed'
+        ? 0x22d3ee
+        : kind === 'magnet'
+          ? 0xfbbf24
+          : kind === 'shield'
+            ? 0x34d399
+            : kind === 'hoverboard'
+              ? 0xfacc15
+              : 0x38bdf8;
     const mat = new THREE.MeshBasicMaterial({
       color: primaryHex,
       transparent: true,
@@ -2667,6 +2878,52 @@ export class CampusRunnerEngine {
     }
 
     if (this.phase === 'gameover') {
+      // Live Race Spectating when eliminated while rival runners are still racing!
+      if (this.raceActive) {
+        const aliveRivals = Array.from(this.remoteRunners.values()).filter((r) => r.alive);
+        if (aliveRivals.length > 0) {
+          let target = aliveRivals.find((r) => r.id === this.spectateTargetId);
+          if (!target) {
+            target = aliveRivals[0];
+            this.spectateTargetId = target.id;
+          }
+          // Scroll campus smoothly to match the spectated rival's speed
+          const specDelta = Math.max(0, target.distance - this.raceDistance);
+          const specScroll = THREE.MathUtils.clamp(specDelta * 0.65, 0, 26 * dt + 1.2);
+          this.raceDistance += specScroll;
+          let minZ = Infinity;
+          for (const chunk of this.chunks) {
+            chunk.z += specScroll;
+            if (chunk.z < minZ) minZ = chunk.z;
+          }
+          for (const chunk of this.chunks) {
+            if (chunk.z > CHUNK_LEN * 1.45) {
+              chunk.z = minZ - CHUNK_LEN;
+              minZ = chunk.z;
+            }
+            chunk.group.position.z = chunk.z;
+          }
+          for (const remote of aliveRivals) {
+            remote.rig.root.visible = true;
+            remote.currentX = THREE.MathUtils.damp(remote.currentX, remote.targetX, 12, dt);
+            remote.currentY = THREE.MathUtils.damp(remote.currentY, remote.targetY, 14, dt);
+            const relZ = THREE.MathUtils.clamp(-(remote.distance - this.raceDistance), -38, 8);
+            remote.currentZ = THREE.MathUtils.damp(remote.currentZ, relZ, 9, dt);
+            remote.rig.root.position.set(remote.currentX, remote.currentY, remote.currentZ);
+            remote.runCycle += dt * 13;
+            this.animateRunner(remote.rig, remote.runCycle, remote.currentY, remote.sliding, false);
+          }
+          this.player.root.visible = false;
+          this.lecturer.root.visible = false;
+          _camTarget.set(target.currentX * 0.72, 4.15 + target.currentY * 0.35, target.currentZ + 7.2);
+          this.camera.position.lerp(_camTarget, 1 - Math.exp(-6 * dt));
+          _lookTarget.set(target.currentX * 0.55, 1.45 + target.currentY * 0.25, target.currentZ - 9);
+          this.camera.lookAt(_lookTarget);
+          this.pushHud(false);
+          return;
+        }
+      }
+      this.player.root.visible = true;
       // Lecturer catches up and looms angrily behind player
       this.lecturer.root.position.z = THREE.MathUtils.damp(this.lecturer.root.position.z, 1.15, 7, dt);
       this.lecturer.root.position.x = THREE.MathUtils.damp(this.lecturer.root.position.x, this.playerX, 7, dt);
@@ -2796,22 +3053,88 @@ export class CampusRunnerEngine {
         this.pushHud(true);
       }
     }
+    if (this.activeShield) {
+      this.activeShield.remaining -= dt;
+      if (this.activeShield.remaining <= 0) {
+        this.activeShield = null;
+        this.shieldAuraBubble.visible = false;
+        soundEngine.playPowerUpEnd();
+        this.pushHud(true);
+      }
+    }
+    if (this.activeHoverboard) {
+      this.activeHoverboard.remaining -= dt;
+      if (this.activeHoverboard.remaining <= 0) {
+        this.activeHoverboard = null;
+        this.hoverboardMesh.visible = false;
+        soundEngine.playPowerUpEnd();
+        this.pushHud(true);
+      }
+    }
+
+    // Mid-run events: alternate Exam Rush (2x score) & Night Mode (+50% coins)
+    if (this.activeEvent) {
+      this.activeEvent.remaining -= dt;
+      if (this.activeEvent.remaining <= 0) {
+        const endedLabel = this.activeEvent.label;
+        this.activeEvent = null;
+        this.nextEventAt = this.elapsedSeconds + 36;
+        this.triggerToast(`${endedLabel} ENDED`, 'blue');
+        this.pushHud(true);
+      }
+    } else if (this.elapsedSeconds >= this.nextEventAt) {
+      const nextKind: RunEventKind = this.eventToggle % 2 === 0 ? 'exam_rush' : 'night_mode';
+      this.eventToggle += 1;
+      this.activeEvent =
+        nextKind === 'exam_rush'
+          ? {
+              kind: 'exam_rush',
+              label: 'EXAM RUSH',
+              bonusLabel: '2× SCORE',
+              remaining: 18,
+              duration: 18,
+            }
+          : {
+              kind: 'night_mode',
+              label: 'NIGHT MODE',
+              bonusLabel: '+50% COINS',
+              remaining: 20,
+              duration: 20,
+            };
+      soundEngine.playSpeedUp();
+      this.triggerBanner(
+        nextKind === 'exam_rush'
+          ? 'EXAM RUSH · 2× SCORE & BONUS PAPERS!'
+          : 'NIGHT MODE · +50% COIN BONUS!',
+      );
+      this.triggerToast(
+        nextKind === 'exam_rush' ? 'EXAM RUSH! 2× PTS' : 'NIGHT MODE!',
+        nextKind === 'exam_rush' ? 'gold' : 'blue',
+      );
+      this.pushHud(true);
+    }
+
+    // Smooth night event lighting blend
+    const nightTarget = this.activeEvent?.kind === 'night_mode' ? 1 : 0;
+    this.nightEventBlend = THREE.MathUtils.damp(this.nightEventBlend, nightTarget, 2.2, dt);
 
     const isSpeedBoost = this.activeSpeed !== null;
     const isSpeedSlowed = this.activeSpeed !== null && this.activeSpeed.charges <= 1;
     const isMagnet = this.activeMagnet !== null;
     const isFreeze = this.activeFreeze !== null;
-    const speedExtra = isSpeedBoost
-      ? isSpeedSlowed
-        ? SPEED_BOOST_SLOWED_EXTRA
-        : SPEED_BOOST_EXTRA
-      : 0;
+    const isShield = this.activeShield !== null;
+    const isHoverboard = this.activeHoverboard !== null;
+    const speedExtra =
+      (isSpeedBoost ? (isSpeedSlowed ? SPEED_BOOST_SLOWED_EXTRA : SPEED_BOOST_EXTRA) : 0) +
+      (isHoverboard ? 3.2 : 0) +
+      (this.activeEvent?.kind === 'exam_rush' ? 2.4 : 0);
     const rawSpeed = Math.min(48, this.currentSpeed + speedExtra);
     const effectiveSpeed = isFreeze ? rawSpeed * TIME_FREEZE_FACTOR : rawSpeed;
 
-    // Passive distance score (boosted by active skin multiplier & Speed Boost!)
+    // Passive distance score (boosted by active skin multiplier, Speed Boost & Exam Rush!)
     const skinMult = getLoadoutScoreMultiplier(this.selectedCharacter, this.selectedOutfit);
-    this.distanceScoreAcc += dt * (rawSpeed * (isSpeedBoost ? 1.5 : 0.75) * skinMult);
+    const eventScoreMult = this.activeEvent?.kind === 'exam_rush' ? 2.0 : 1.0;
+    this.distanceScoreAcc += dt * (rawSpeed * (isSpeedBoost ? 1.5 : 0.75) * skinMult * eventScoreMult);
     if (this.distanceScoreAcc >= 1) {
       const pts = Math.floor(this.distanceScoreAcc);
       this.distanceScoreAcc -= pts;
@@ -2836,12 +3159,13 @@ export class CampusRunnerEngine {
         this.isGrounded = true;
       }
     }
-    this.player.root.position.y = this.playerY;
+    const hoverLift = isHoverboard ? 0.28 + Math.sin(timeSec * 7.5) * 0.06 : 0;
+    this.player.root.position.y = this.playerY + hoverLift;
 
-    // Animate Power-Up Aura Rings & Speed Trail
+    // Animate Power-Up Aura Rings, Shield Bubble, Hoverboard & Speed Trail
     this.speedAuraRing.visible = isSpeedBoost;
     if (isSpeedBoost) {
-      this.speedAuraRing.position.set(this.playerX, this.playerY + 0.85, 0);
+      this.speedAuraRing.position.set(this.playerX, this.playerY + hoverLift + 0.85, 0);
       const auraMat = this.speedAuraRing.material as THREE.MeshBasicMaterial;
       auraMat.color.setHex(isSpeedSlowed ? 0xf59e0b : 0x22d3ee);
       const pulse = 1 + Math.sin(timeSec * (isSpeedSlowed ? 8 : 14)) * 0.1;
@@ -2849,20 +3173,33 @@ export class CampusRunnerEngine {
       this.speedTrailTimer -= dt;
       if (this.speedTrailTimer <= 0) {
         this.speedTrailTimer = isSpeedSlowed ? 0.13 : 0.065;
-        this.spawnBurst(this.playerX, this.playerY + 0.65, 0.25, isSpeedSlowed ? 'gold' : 'blue', 2);
+        this.spawnBurst(this.playerX, this.playerY + hoverLift + 0.65, 0.25, isSpeedSlowed ? 'gold' : 'blue', 2);
       }
     }
     this.magnetAuraRing.visible = isMagnet;
     if (isMagnet) {
-      this.magnetAuraRing.position.set(this.playerX, this.playerY + 0.9, 0);
+      this.magnetAuraRing.position.set(this.playerX, this.playerY + hoverLift + 0.9, 0);
       const pulse = 1 + Math.sin(timeSec * 8) * 0.14;
       this.magnetAuraRing.scale.set(pulse, pulse, 1);
     }
     this.freezeAuraRing.visible = isFreeze;
     if (isFreeze) {
-      this.freezeAuraRing.position.set(this.playerX, this.playerY + 0.78, 0);
+      this.freezeAuraRing.position.set(this.playerX, this.playerY + hoverLift + 0.78, 0);
       const pulse = 1 + Math.sin(timeSec * 5) * 0.08;
       this.freezeAuraRing.scale.set(pulse, pulse, 1);
+    }
+    this.shieldAuraBubble.visible = isShield;
+    if (isShield) {
+      this.shieldAuraBubble.position.set(this.playerX, this.playerY + hoverLift + 1.0, 0);
+      this.shieldAuraBubble.rotation.y = timeSec * 1.4;
+      const pulse = 1 + Math.sin(timeSec * 6.5) * 0.06;
+      this.shieldAuraBubble.scale.setScalar(pulse);
+    }
+    this.hoverboardMesh.visible = isHoverboard;
+    if (isHoverboard) {
+      this.hoverboardMesh.position.set(this.playerX, this.playerY + hoverLift - 0.06, 0);
+      this.hoverboardMesh.rotation.z = THREE.MathUtils.clamp(-vx * 0.045, -0.32, 0.32);
+      this.hoverboardMesh.rotation.x = Math.sin(timeSec * 5) * 0.05;
     }
 
     // Shadow shrinks slightly during jump
@@ -2911,6 +3248,91 @@ export class CampusRunnerEngine {
     this.lecturer.root.visible = this.lecturer.root.position.z <= 8.9;
     this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
 
+    // Dynamic Lecturer Chase Attack: periodically hurls a glowing exam folio down your lane!
+    if (this.lecturerCloseTimer > 0 && !isSpeedBoost && this.elapsedSeconds >= 12) {
+      this.lecturerAttackTimer -= dt;
+      if (this.lecturerAttackTimer <= 0) {
+        this.lecturerAttackTimer = 3.4 + this.trackRng() * 1.4;
+        const attackLane = this.targetLane;
+        const projMesh = createLecturerProjectile();
+        projMesh.position.set(LANE_X[attackLane], 1.15, 2.2);
+        this.scene.add(projMesh);
+        const warnMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.9, 10.5),
+          new THREE.MeshBasicMaterial({
+            color: 0xef4444,
+            transparent: true,
+            opacity: 0.34,
+            depthWrite: false,
+          }),
+        );
+        warnMesh.rotation.x = -Math.PI / 2;
+        warnMesh.position.set(LANE_X[attackLane], 0.04, -3.5);
+        this.scene.add(warnMesh);
+        this.projectiles.push({
+          lane: attackLane,
+          z: 2.2,
+          y: 1.15,
+          mesh: projMesh,
+          warnMesh,
+          hit: false,
+        });
+        soundEngine.playTrotroHorn();
+        this.triggerToast('EXAM PAPER! DODGE!', 'red');
+      }
+    } else {
+      this.lecturerAttackTimer = Math.max(this.lecturerAttackTimer, 2.4);
+    }
+
+    // Update Lecturer projectiles (shoot forward down -Z toward road ahead, then return briefly OR drop ahead)
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const proj = this.projectiles[i];
+      // Fly straight ahead from lecturer past the player's plane (z: 2.2 -> -10)
+      proj.z -= dt * (isFreeze ? 9.5 : 17.5);
+      proj.mesh.position.z = proj.z;
+      proj.mesh.rotation.y += dt * 11;
+      proj.mesh.rotation.z = Math.sin(timeSec * 16) * 0.28;
+      const warnMat = proj.warnMesh.material as THREE.MeshBasicMaterial;
+      warnMat.opacity = 0.18 + Math.abs(Math.sin(timeSec * 18)) * 0.26;
+
+      if (!proj.hit && this.invulnTimer <= 0 && Math.abs(proj.z) < 0.72) {
+        const dx = Math.abs(this.playerX - LANE_X[proj.lane]);
+        if (dx < 0.92 && this.playerY < 1.3 && !(this.slideTimer > 0 && this.isGrounded)) {
+          proj.hit = true;
+          if (this.activeShield) {
+            this.activeShield = null;
+            this.shieldAuraBubble.visible = false;
+            this.invulnTimer = 1.05;
+            this.score += 60;
+            soundEngine.playPowerUpEnd();
+            this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'green', 16);
+            this.triggerToast('SHIELD BLOCKED! +60', 'green');
+            this.pushHud(true);
+          } else if (this.activeHoverboard) {
+            this.activeHoverboard = null;
+            this.hoverboardMesh.visible = false;
+            this.invulnTimer = 1.1;
+            this.score += 100;
+            soundEngine.playPowerUpEnd();
+            this.spawnBurst(this.playerX, this.playerY + 0.5, 0, 'gold', 18);
+            this.triggerToast('BOARD SAVED YOU! +100', 'gold');
+            this.pushHud(true);
+          } else {
+            this.handleObstacleHit();
+          }
+        }
+      }
+
+      if (proj.z < -12) {
+        this.scene.remove(proj.mesh);
+        disposeObject3D(proj.mesh);
+        this.scene.remove(proj.warnMesh);
+        proj.warnMesh.geometry.dispose();
+        (proj.warnMesh.material as THREE.Material).dispose();
+        this.projectiles.splice(i, 1);
+      }
+    }
+
     // Move Campus Chunks toward camera (+Z) and recycle
     const moveZ = effectiveSpeed * dt;
     if (this.raceActive) {
@@ -2948,11 +3370,15 @@ export class CampusRunnerEngine {
         this.raceLastEmitTime = nowMs;
         const activePower: RacePowerUpKind = isSpeedBoost
           ? 'speed'
-          : isFreeze
-            ? 'freeze'
-            : isMagnet
-              ? 'magnet'
-              : null;
+          : isShield
+            ? 'shield'
+            : isHoverboard
+              ? 'hoverboard'
+              : isFreeze
+                ? 'freeze'
+                : isMagnet
+                  ? 'magnet'
+                  : null;
         this.raceOnState?.({
           x: this.playerX,
           y: this.playerY,
@@ -3024,6 +3450,17 @@ export class CampusRunnerEngine {
         const signSet = this.getZoneSignMaterials(this.currentZoneIndex);
         chunk.leftSign.material = signSet.leftMat;
         chunk.rightSign.material = signSet.rightMat;
+        if (chunk.landmark) {
+          chunk.group.remove(chunk.landmark);
+          disposeObject3D(chunk.landmark);
+          chunk.landmark = null;
+        }
+        // Distinct 3D roadside campus landmark (alternates sides per chunk!)
+        const lm = createCampusZoneLandmark(this.currentZoneIndex);
+        const side = this.chunks.indexOf(chunk) % 2 === 0 ? -1 : 1;
+        lm.position.set(side * 10.6, 0, -4.5);
+        chunk.group.add(lm);
+        chunk.landmark = lm;
         chunk.appliedZoneIndex = this.currentZoneIndex;
       }
       chunk.leftSign.visible = true;
@@ -3078,7 +3515,8 @@ export class CampusRunnerEngine {
             } else if (obs.kind === 'wooden_barrier') {
               collided = playerMinY < 0.98;
             } else if (obs.kind === 'pothole') {
-              collided = playerMinY < 0.25;
+              // Hoverboard floats cleanly over potholes!
+              collided = !isHoverboard && playerMinY < 0.25;
             } else if (obs.kind === 'low_barrier') {
               // Overhead beam from y = 1.12 to 2.05 -> must slide under!
               collided = playerMaxY > 1.12;
@@ -3123,11 +3561,58 @@ export class CampusRunnerEngine {
                   this.triggerBanner('BACK TO NORMAL SPEED!');
                 }
                 this.pushHud(true);
+              } else if (this.activeShield) {
+                // Shield Bubble absorbs 1 full hit with zero heart loss!
+                this.activeShield = null;
+                this.shieldAuraBubble.visible = false;
+                this.invulnTimer = 1.15;
+                this.shakeTimer = 0.24;
+                this.hitStopTimer = 0.04;
+                const bonus = Math.round(50 * skinMult);
+                this.score += bonus;
+                soundEngine.playPowerUpEnd();
+                this.spawnBurst(this.playerX, this.playerY + 1.0, 0, 'green', 18);
+                this.spawnShockwaveAt('shield', this.playerX, this.playerY, 0, 1.15);
+                this.triggerToast(`SHIELD SAVED! +${bonus}`, 'green');
+                this.pushHud(true);
+              } else if (this.activeHoverboard) {
+                // Hoverboard shatters dramatically to save you from a collision!
+                this.activeHoverboard = null;
+                this.hoverboardMesh.visible = false;
+                this.invulnTimer = 1.25;
+                this.shakeTimer = 0.3;
+                this.hitStopTimer = 0.05;
+                const bonus = Math.round(100 * skinMult);
+                this.score += bonus;
+                soundEngine.playPowerUpEnd();
+                this.spawnBurst(this.playerX, this.playerY + 0.4, 0, 'gold', 22);
+                this.spawnShockwaveAt('hoverboard', this.playerX, this.playerY, 0, 1.25);
+                this.triggerToast(`BOARD SMASH! +${bonus}`, 'gold');
+                this.pushHud(true);
               } else {
                 this.handleObstacleHit();
               }
             }
           }
+        }
+      }
+
+      // Close-Call Near-Miss Bonus when slipping tightly past an obstacle!
+      if (!obs.hit && !obs.nearMissChecked && obs.z > 0.7 && obs.z < 2.2) {
+        obs.nearMissChecked = true;
+        const dx = Math.abs(this.playerX - LANE_X[obs.lane]);
+        const tightSideDodge = obs.kind === 'trotro' && dx >= 0.92 && dx <= 2.95;
+        const tightClear =
+          (obs.kind === 'wooden_barrier' && this.playerY >= 0.95 && dx < 0.95) ||
+          (obs.kind === 'low_barrier' && isSliding && dx < 0.95);
+        if (tightSideDodge || tightClear) {
+          this.closeCalls += 1;
+          const ccPts = Math.round(40 * skinMult * (this.activeEvent?.kind === 'exam_rush' ? 2 : 1));
+          this.score += ccPts;
+          soundEngine.playComboPop(Math.min(5, this.closeCalls));
+          this.spawnBurst(this.playerX, this.playerY + 0.9, 0, 'blue', 8);
+          this.triggerToast(`CLOSE CALL! +${ccPts}`, 'blue');
+          this.pushHud(true);
         }
       }
 
@@ -3263,6 +3748,7 @@ export class CampusRunnerEngine {
         trotrosDodged: this.runTrotrosDodged,
         obstaclesDodged: this.runObstaclesDodged,
         giftsOpened: this.runGiftsOpened,
+        closeCalls: this.closeCalls,
         campusReached: this.currentCampus,
         selectedSkin: this.selectedSkin,
       });
@@ -3283,8 +3769,9 @@ export class CampusRunnerEngine {
   private handleCollectiblePickup(col: ActiveCollectible): void {
     const skinMult = getLoadoutScoreMultiplier(this.selectedCharacter, this.selectedOutfit);
     if (col.kind === 'coin') {
-      this.coins += 1;
-      this.bankedCoins += 1;
+      const coinGain = this.activeEvent?.kind === 'night_mode' && Math.random() < 0.5 ? 2 : 1;
+      this.coins += coinGain;
+      this.bankedCoins += coinGain;
       if (this.coinComboTimer > 0) {
         this.coinCombo = Math.min(MAX_COIN_COMBO, this.coinCombo + 1);
       } else {
@@ -3292,7 +3779,8 @@ export class CampusRunnerEngine {
       }
       this.coinComboTimer = COMBO_DECAY_SECONDS;
       if (this.coinCombo > this.maxCombo) this.maxCombo = this.coinCombo;
-      const coinPts = Math.round(10 * this.coinCombo * skinMult);
+      const eventScoreMult = this.activeEvent?.kind === 'exam_rush' ? 2.0 : 1.0;
+      const coinPts = Math.round(10 * this.coinCombo * skinMult * eventScoreMult);
       this.score += coinPts;
       saveSkinSaveState({
         bankedCoins: this.bankedCoins,
@@ -3357,10 +3845,18 @@ export class CampusRunnerEngine {
           this.triggerBanner('SURPRISE GIFT: +180 COINS!');
         }
       } else if (roll < 0.84) {
-        const gifts: PowerUpKind[] = ['speed', 'magnet', 'freeze'];
+        const gifts: PowerUpKind[] = ['speed', 'magnet', 'freeze', 'shield', 'hoverboard'];
         const picked = gifts[Math.floor(Math.random() * gifts.length)];
         const label =
-          picked === 'speed' ? 'SPEED BOOST' : picked === 'magnet' ? 'COIN MAGNET' : 'TIME FREEZE';
+          picked === 'speed'
+            ? 'SPEED BOOST'
+            : picked === 'magnet'
+              ? 'COIN MAGNET'
+              : picked === 'shield'
+                ? 'SHIELD BUBBLE'
+                : picked === 'hoverboard'
+                  ? 'HOVERBOARD'
+                  : 'TIME FREEZE';
         this.coins += 50;
         this.bankedCoins += 50;
         if (this.heldPowerUps.length < MAX_HELD_POWERUPS) {
@@ -3389,21 +3885,36 @@ export class CampusRunnerEngine {
     } else if (
       col.kind === 'energy_drink' ||
       col.kind === 'coin_magnet' ||
-      col.kind === 'time_freeze'
+      col.kind === 'time_freeze' ||
+      col.kind === 'shield' ||
+      col.kind === 'hoverboard'
     ) {
       const powerKind: PowerUpKind =
         col.kind === 'energy_drink'
           ? 'speed'
           : col.kind === 'coin_magnet'
             ? 'magnet'
-            : 'freeze';
+            : col.kind === 'shield'
+              ? 'shield'
+              : col.kind === 'hoverboard'
+                ? 'hoverboard'
+                : 'freeze';
       const label =
         powerKind === 'speed'
           ? 'SPEED BOOST'
           : powerKind === 'magnet'
             ? 'COIN MAGNET'
-            : 'TIME FREEZE';
-      const burstColor = powerKind === 'magnet' ? 'gold' : 'blue';
+            : powerKind === 'shield'
+              ? 'SHIELD BUBBLE'
+              : powerKind === 'hoverboard'
+                ? 'HOVERBOARD'
+                : 'TIME FREEZE';
+      const burstColor =
+        powerKind === 'magnet' || powerKind === 'hoverboard'
+          ? 'gold'
+          : powerKind === 'shield'
+            ? 'green'
+            : 'blue';
       soundEngine.playPowerUpPickup();
       this.spawnBurst(LANE_X[col.lane], col.y, col.z, burstColor, 14);
       if (this.heldPowerUps.length < MAX_HELD_POWERUPS) {
@@ -3753,7 +4264,23 @@ export class CampusRunnerEngine {
     this.skyUniforms.uNightMix.value = THREE.MathUtils.lerp(a.nightMix, b.nightMix, s);
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(a.exposure, b.exposure, s);
 
-    const lampGlow = THREE.MathUtils.lerp(a.lampGlow, b.lampGlow, s);
+    // Override toward rich tropical twilight when Night Mode event is active
+    const nm = this.nightEventBlend;
+    if (nm > 0.005) {
+      _tmpColorA.setHex(0x020617);
+      this.skyUniforms.uZenith.value.lerp(_tmpColorA, nm * 0.88);
+      _tmpColorA.setHex(0x0f172a);
+      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, nm * 0.85);
+      _tmpColorA.setHex(0x1e293b);
+      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, nm * 0.82);
+      _tmpColorA.setHex(0x0f172a);
+      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, nm * 0.8);
+      this.skyUniforms.uNightMix.value = Math.max(this.skyUniforms.uNightMix.value, nm);
+      this.sunLight.intensity = THREE.MathUtils.lerp(this.sunLight.intensity, 0.72, nm * 0.85);
+      this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, 0.56, nm * 0.82);
+    }
+
+    const lampGlow = Math.max(THREE.MathUtils.lerp(a.lampGlow, b.lampGlow, s), nm * 3.1);
     for (let i = 0; i < this.streetLampBulbMats.length; i++) {
       this.streetLampBulbMats[i].emissiveIntensity = lampGlow;
     }
@@ -4154,6 +4681,16 @@ export class CampusRunnerEngine {
       bestScore: Math.max(this.bestScore, this.score),
       currentCampus: this.currentCampus,
       eventBanner: this.eventBanner,
+      activeEvent: this.activeEvent ? { ...this.activeEvent } : null,
+      closeCalls: this.closeCalls,
+      spectateTargetName:
+        this.raceActive && this.phase === 'gameover' && this.spectateTargetId
+          ? this.remoteRunners.get(this.spectateTargetId)?.name ?? null
+          : null,
+      canSpectate:
+        this.raceActive &&
+        this.phase === 'gameover' &&
+        Array.from(this.remoteRunners.values()).some((r) => r.alive),
       pickupToast: toast,
       heldPowerUps: [...this.heldPowerUps],
       activePowerUps: [
@@ -4183,6 +4720,24 @@ export class CampusRunnerEngine {
                 kind: 'freeze' as PowerUpKind,
                 remaining: Math.max(0, this.activeFreeze.remaining),
                 duration: this.activeFreeze.duration,
+              },
+            ]
+          : []),
+        ...(this.activeShield
+          ? [
+              {
+                kind: 'shield' as PowerUpKind,
+                remaining: Math.max(0, this.activeShield.remaining),
+                duration: this.activeShield.duration,
+              },
+            ]
+          : []),
+        ...(this.activeHoverboard
+          ? [
+              {
+                kind: 'hoverboard' as PowerUpKind,
+                remaining: Math.max(0, this.activeHoverboard.remaining),
+                duration: this.activeHoverboard.duration,
               },
             ]
           : []),

@@ -4,26 +4,33 @@ import {
   Copy,
   Crown,
   Flag,
+  Globe,
   Link2,
+  Lock,
   LogIn,
   LogOut,
   Play,
+  RefreshCw,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
-import type { RaceRoomSnapshot } from '../game/raceTypes';
+import type { PublicRaceRoomSummary, RaceRoomSnapshot } from '../game/raceTypes';
 import { CHARACTER_SKINS } from '../game/skins';
 
 interface RaceLobbyModalProps {
   room: RaceRoomSnapshot | null;
   playerId: string | null;
+  publicRooms?: PublicRaceRoomSummary[];
   initialJoinCode: string;
   connecting: boolean;
   error: string | null;
   needsAuth?: boolean;
   transport?: 'ws' | 'cloud' | null;
   onRequestSignIn?: () => void;
-  onCreateRoom: () => void;
+  onCreateRoom: (isPublic?: boolean) => void;
+  onQuickMatch?: () => void;
+  onRefreshPublicRooms?: () => void;
   onJoinRoom: (code: string) => void;
   onToggleReady: (ready: boolean) => void;
   onStartRace: () => void;
@@ -36,6 +43,7 @@ const SKIN_BY_ID = new Map(CHARACTER_SKINS.map((s) => [s.id, s]));
 export function RaceLobbyModal({
   room,
   playerId,
+  publicRooms = [],
   initialJoinCode,
   connecting,
   error,
@@ -43,6 +51,8 @@ export function RaceLobbyModal({
   transport,
   onRequestSignIn,
   onCreateRoom,
+  onQuickMatch,
+  onRefreshPublicRooms,
   onJoinRoom,
   onToggleReady,
   onStartRace,
@@ -50,6 +60,7 @@ export function RaceLobbyModal({
   onClose,
 }: RaceLobbyModalProps) {
   const [joinCode, setJoinCode] = useState(initialJoinCode);
+  const [isPublicRoom, setIsPublicRoom] = useState(true);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -91,7 +102,7 @@ export function RaceLobbyModal({
       aria-modal="true"
       aria-labelledby="race-lobby-title"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-white/15 bg-slate-950 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-white/15 bg-slate-950 shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -106,7 +117,7 @@ export function RaceLobbyModal({
                 Multiplayer Race
               </h2>
               <p className="text-xs text-slate-400">
-                2–4 runners · Same track · Lecturer chases everyone
+                2–4 runners · Same track · Spectate live when eliminated
               </p>
             </div>
           </div>
@@ -145,25 +156,114 @@ export function RaceLobbyModal({
           )}
 
           {!room ? (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
+              {/* Instant Public Quick Match */}
+              {onQuickMatch && (
+                <button
+                  type="button"
+                  disabled={connecting}
+                  onClick={onQuickMatch}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3.5 font-display text-sm font-extrabold text-slate-950 hover:bg-amber-300 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <Zap className="h-4 w-4" aria-hidden="true" />
+                  {connecting ? 'Finding Runners...' : 'Quick Match · Public Race'}
+                </button>
+              )}
+
               {/* Create Room Card */}
               <div className="rounded-xl border border-white/10 bg-slate-900/90 p-4">
-                <div className="font-display text-sm font-bold text-white">
-                  Host a New Race
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-display text-sm font-bold text-white">
+                    Host a New Race
+                  </div>
+                  <div className="inline-flex rounded-lg border border-white/10 bg-slate-950 p-0.5 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setIsPublicRoom(true)}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                        isPublicRoom ? 'bg-cyan-500/20 text-cyan-300' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Globe className="h-3 w-3" aria-hidden="true" />
+                      Public
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsPublicRoom(false)}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                        !isPublicRoom ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      Private
+                    </button>
+                  </div>
                 </div>
                 <p className="mt-1 text-xs text-slate-400">
-                  Create a private room code and invite up to 3 friends to run alongside you.
+                  {isPublicRoom
+                    ? 'Anyone online can discover your room or jump in via Quick Match.'
+                    : 'Only friends with your room code or invite link can join.'}
                 </p>
                 <button
                   type="button"
                   disabled={connecting}
-                  onClick={onCreateRoom}
-                  className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+                  onClick={() => onCreateRoom(isPublicRoom)}
+                  className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
                 >
                   <Users className="h-4 w-4" aria-hidden="true" />
-                  {connecting ? 'Connecting...' : 'Create Race Room'}
+                  {connecting ? 'Connecting...' : isPublicRoom ? 'Create Public Room' : 'Create Private Room'}
                 </button>
               </div>
+
+              {/* Open Public Rooms List */}
+              {onRefreshPublicRooms && (
+                <div className="rounded-xl border border-white/10 bg-slate-900/90 p-3.5">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="font-display text-xs font-bold uppercase tracking-wider text-slate-300">
+                      Open Public Lobbies ({publicRooms.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRefreshPublicRooms}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      Refresh
+                    </button>
+                  </div>
+                  {publicRooms.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 py-1">
+                      No open public lobbies right now — start one with Quick Match!
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                      {publicRooms.map((r) => (
+                        <div
+                          key={r.code}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-950/90 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">
+                              {r.hostName}&apos;s Race
+                            </div>
+                            <div className="text-[10px] font-score text-slate-400 tabular-nums">
+                              {r.code} · {r.playerCount}/{r.maxPlayers} runners
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={connecting}
+                            onClick={() => onJoinRoom(r.code)}
+                            className="rounded-lg bg-cyan-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 cursor-pointer disabled:opacity-50"
+                          >
+                            Join
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Join Room Card */}
               <form
@@ -171,15 +271,15 @@ export function RaceLobbyModal({
                   e.preventDefault();
                   if (joinCode.trim().length >= 4) onJoinRoom(joinCode.trim());
                 }}
-                className="rounded-xl border border-white/10 bg-slate-900/90 p-4"
+                className="rounded-xl border border-white/10 bg-slate-900/90 p-3.5"
               >
                 <label
                   htmlFor="race-code-input"
                   className="block font-display text-sm font-bold text-white"
                 >
-                  Join a Friend&apos;s Race
+                  Join by Code
                 </label>
-                <div className="mt-2.5 flex items-center gap-2">
+                <div className="mt-2 flex items-center gap-2">
                   <input
                     id="race-code-input"
                     type="text"
@@ -190,12 +290,12 @@ export function RaceLobbyModal({
                     placeholder="ENTER CODE"
                     autoCapitalize="characters"
                     autoComplete="off"
-                    className="flex-1 rounded-xl border border-white/15 bg-slate-950 px-3.5 py-2.5 font-score text-base font-bold tracking-[0.22em] text-amber-300 placeholder:text-slate-600 focus:border-cyan-400 focus:outline-none"
+                    className="flex-1 rounded-xl border border-white/15 bg-slate-950 px-3.5 py-2 font-score text-base font-bold tracking-[0.22em] text-amber-300 placeholder:text-slate-600 focus:border-cyan-400 focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={connecting || joinCode.trim().length < 4}
-                    className="inline-flex items-center justify-center rounded-xl bg-cyan-400 px-5 py-2.5 font-display text-sm font-extrabold text-slate-950 hover:bg-cyan-300 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center justify-center rounded-xl bg-cyan-400 px-5 py-2 font-display text-sm font-extrabold text-slate-950 hover:bg-cyan-300 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
                   >
                     Join
                   </button>

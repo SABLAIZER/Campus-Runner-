@@ -6,6 +6,7 @@ import {
   CloudRain,
   Coins,
   Crown,
+  Eye,
   Flag,
   Flame,
   Gift,
@@ -16,6 +17,7 @@ import {
   LogIn,
   LogOut,
   Magnet,
+  Moon,
   Music,
   Pause,
   Play,
@@ -23,6 +25,7 @@ import {
   RotateCw,
   Settings,
   Share2,
+  Shield,
   Shirt,
   SkipForward,
   Snowflake,
@@ -40,6 +43,8 @@ import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoginPage } from './components/LoginPage';
 import { LoginStreakModal } from './components/LoginStreakModal';
 import { MissionsModal } from './components/MissionsModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { RaceLobbyModal } from './components/RaceLobbyModal';
 import { ScoreCardModal } from './components/ScoreCardModal';
 import { TrophyRoomModal } from './components/TrophyRoomModal';
@@ -57,7 +62,7 @@ import {
   RunFinishedSummary,
 } from './game/CampusRunnerEngine';
 import { RaceAuthRequiredError, RaceClient, type RaceTransport } from './game/raceClient';
-import type { RaceRoomSnapshot } from './game/raceTypes';
+import type { PublicRaceRoomSummary, RaceRoomSnapshot } from './game/raceTypes';
 import {
   LeaderboardEntry,
   publishLeaderboardScore,
@@ -108,6 +113,7 @@ import {
   CHARACTER_SKINS,
   getCharacterById,
   getOutfitById,
+  getOutfitLabel,
   SkinCategory,
   SkinId,
 } from './game/skins';
@@ -130,14 +136,18 @@ const INITIAL_HUD: HudSnapshot = {
   bestScore: 0,
   currentCampus: null,
   eventBanner: null,
+  activeEvent: null,
   pickupToast: null,
   heldPowerUps: [],
   activePowerUps: [],
   coinCombo: 0,
   maxCombo: 0,
+  closeCalls: 0,
   timeOfDayLabel: 'Golden Hour',
   weatherLabel: 'Clear',
   weatherKind: 'clear',
+  spectateTargetName: null,
+  canSpectate: false,
 };
 
 function formatTime(sec: number): string {
@@ -212,6 +222,7 @@ function CampusRunnerApp() {
     }
   });
   const [raceRoom, setRaceRoom] = useState<RaceRoomSnapshot | null>(null);
+  const [publicRooms, setPublicRooms] = useState<PublicRaceRoomSummary[]>([]);
   const [racePlayerId, setRacePlayerId] = useState<string | null>(null);
   const [raceConnecting, setRaceConnecting] = useState(false);
   const [raceError, setRaceError] = useState<string | null>(null);
@@ -417,6 +428,9 @@ function CampusRunnerApp() {
             alive: runner.alive,
           },
         }));
+      },
+      onPublicRooms: (rooms) => {
+        setPublicRooms(rooms);
       },
       onError: (msg, needsAuth) => {
         setRaceError(msg);
@@ -690,14 +704,33 @@ function CampusRunnerApp() {
     setRaceError(null);
     setRaceNeedsAuth(false);
     setRaceOpen(true);
+    void raceClientRef.current?.listPublicRooms();
   };
 
-  const handleCreateRaceRoom = async () => {
+  const handleRefreshPublicRooms = () => {
+    void raceClientRef.current?.listPublicRooms();
+  };
+
+  const handleQuickMatch = async () => {
     setRaceError(null);
     setRaceNeedsAuth(false);
     setRaceConnecting(true);
     try {
-      await raceClientRef.current?.createRoom(displayName, hud.selectedSkin);
+      await raceClientRef.current?.quickMatch(displayName, hud.selectedSkin);
+    } catch (err) {
+      const needsAuth = err instanceof RaceAuthRequiredError;
+      setRaceNeedsAuth(needsAuth);
+      setRaceError(err instanceof Error ? err.message : 'Could not join quick match.');
+      setRaceConnecting(false);
+    }
+  };
+
+  const handleCreateRaceRoom = async (isPublic = false) => {
+    setRaceError(null);
+    setRaceNeedsAuth(false);
+    setRaceConnecting(true);
+    try {
+      await raceClientRef.current?.createRoom(displayName, hud.selectedSkin, isPublic);
     } catch (err) {
       const needsAuth = err instanceof RaceAuthRequiredError;
       setRaceNeedsAuth(needsAuth);
@@ -982,6 +1015,7 @@ function CampusRunnerApp() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-slate-950 select-none">
+      <OfflineIndicator />
       {/* Isolated WebGL Viewport Container */}
       <div
         ref={mountRef}
@@ -1135,9 +1169,52 @@ function CampusRunnerApp() {
         </header>
       )}
 
+      {/* Mid-Run Event Pill (Exam Rush / Night Mode) */}
+      {hud.phase === 'playing' && hud.activeEvent && (() => {
+        const isExam = hud.activeEvent.kind === 'exam_rush';
+        const pct = Math.max(0, Math.min(100, (hud.activeEvent.remaining / hud.activeEvent.duration) * 100));
+        return (
+          <div className="pointer-events-none fixed top-20 sm:top-24 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[244px]">
+            <div
+              className={`rounded-xl border bg-slate-950/92 px-3.5 py-2 shadow-xl ${
+                isExam ? 'border-amber-400/70' : 'border-indigo-400/70'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold tracking-wide">
+                <span className={`inline-flex items-center gap-1.5 ${isExam ? 'text-amber-300' : 'text-indigo-200'}`}>
+                  {isExam ? (
+                    <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {hud.activeEvent.label}
+                </span>
+                <span className="font-score text-white tabular-nums">
+                  {hud.activeEvent.remaining.toFixed(0)}s
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-100 ${
+                    isExam
+                      ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
+                      : 'bg-gradient-to-r from-indigo-500 to-cyan-300'
+                  }`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Event Banner (Speed Up / Lecturer Alert) */}
       {hud.phase === 'playing' && hud.eventBanner && (
-        <div className="pointer-events-none fixed top-24 left-1/2 z-20 -translate-x-1/2">
+        <div
+          className={`pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 ${
+            hud.activeEvent ? 'top-36 sm:top-40' : 'top-24'
+          }`}
+        >
           <div className="rounded-xl border border-amber-400/40 bg-slate-950/90 px-5 py-2 text-center shadow-xl">
             <span className="font-display text-sm sm:text-base font-extrabold tracking-wide text-amber-300 whitespace-nowrap">
               {hud.eventBanner}
@@ -1156,52 +1233,79 @@ function CampusRunnerApp() {
         </div>
       )}
 
-      {/* Active Power-Up Timer Bars (Speed Boost, Coin Magnet & Time Freeze can run together) */}
+      {/* Active Power-Up Timer Bars */}
       {hud.phase === 'playing' && hud.activePowerUps.length > 0 && (
         <div className="pointer-events-none fixed top-5 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[244px] space-y-2">
           {hud.activePowerUps.map((pu) => {
             const isSpeed = pu.kind === 'speed';
             const isFreeze = pu.kind === 'freeze';
+            const isShield = pu.kind === 'shield';
+            const isHoverboard = pu.kind === 'hoverboard';
             const isSlowed = isSpeed && (pu.charges ?? 2) <= 1;
+            const borderClass = isSpeed
+              ? isSlowed
+                ? 'border-amber-400/70'
+                : 'border-cyan-400/55'
+              : isFreeze
+                ? 'border-sky-400/70'
+                : isShield
+                  ? 'border-emerald-400/70'
+                  : isHoverboard
+                    ? 'border-amber-400/70'
+                    : 'border-rose-400/55';
+            const textClass = isSpeed
+              ? isSlowed
+                ? 'text-amber-300'
+                : 'text-cyan-300'
+              : isFreeze
+                ? 'text-sky-300'
+                : isShield
+                  ? 'text-emerald-300'
+                  : isHoverboard
+                    ? 'text-amber-300'
+                    : 'text-rose-300';
+            const barClass = isSpeed
+              ? isSlowed
+                ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
+                : 'bg-gradient-to-r from-cyan-400 to-lime-300'
+              : isFreeze
+                ? 'bg-gradient-to-r from-sky-500 to-cyan-200'
+                : isShield
+                  ? 'bg-gradient-to-r from-emerald-500 to-teal-300'
+                  : isHoverboard
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-300'
+                    : 'bg-gradient-to-r from-rose-500 to-amber-300';
+            const label = isSpeed
+              ? isSlowed
+                ? 'BOOST SLOWED'
+                : 'SPEED BOOST'
+              : isFreeze
+                ? 'TIME FREEZE'
+                : isShield
+                  ? 'SHIELD BUBBLE'
+                  : isHoverboard
+                    ? 'HOVERBOARD'
+                    : 'COIN MAGNET';
+
             return (
               <div
                 key={pu.kind}
-                className={`rounded-xl border bg-slate-950/90 px-3.5 py-2 shadow-xl ${
-                  isSpeed
-                    ? isSlowed
-                      ? 'border-amber-400/70'
-                      : 'border-cyan-400/55'
-                    : isFreeze
-                      ? 'border-sky-400/70'
-                      : 'border-rose-400/55'
-                }`}
+                className={`rounded-xl border bg-slate-950/90 px-3.5 py-2 shadow-xl ${borderClass}`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
-                  <span
-                    className={`inline-flex items-center gap-1.5 ${
-                      isSpeed
-                        ? isSlowed
-                          ? 'text-amber-300'
-                          : 'text-cyan-300'
-                        : isFreeze
-                          ? 'text-sky-300'
-                          : 'text-rose-300'
-                    }`}
-                  >
+                  <span className={`inline-flex items-center gap-1.5 ${textClass}`}>
                     {isSpeed ? (
                       <Zap className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                     ) : isFreeze ? (
                       <Snowflake className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : isShield ? (
+                      <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : isHoverboard ? (
+                      <Wind className="h-3.5 w-3.5" aria-hidden="true" />
                     ) : (
                       <Magnet className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {isSpeed
-                      ? isSlowed
-                        ? 'BOOST SLOWED'
-                        : 'SPEED BOOST'
-                      : isFreeze
-                        ? 'TIME FREEZE'
-                        : 'COIN MAGNET'}
+                    {label}
                   </span>
                   <span className="font-score text-white tabular-nums">{pu.remaining.toFixed(1)}s</span>
                 </div>
@@ -1228,15 +1332,7 @@ function CampusRunnerApp() {
 
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
-                    className={`h-full rounded-full transition-[width] duration-75 ${
-                      isSpeed
-                        ? isSlowed
-                          ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
-                          : 'bg-gradient-to-r from-cyan-400 to-lime-300'
-                        : isFreeze
-                          ? 'bg-gradient-to-r from-sky-500 to-cyan-200'
-                          : 'bg-gradient-to-r from-rose-500 to-amber-300'
-                    }`}
+                    className={`h-full rounded-full transition-[width] duration-75 ${barClass}`}
                     style={{
                       width: `${Math.max(0, Math.min(100, (pu.remaining / pu.duration) * 100))}%`,
                     }}
@@ -1264,25 +1360,41 @@ function CampusRunnerApp() {
                   ? 'Speed Boost'
                   : kind === 'freeze'
                     ? 'Time Freeze'
-                    : 'Coin Magnet';
+                    : kind === 'shield'
+                      ? 'Shield Bubble'
+                      : kind === 'hoverboard'
+                        ? 'Hoverboard'
+                        : 'Coin Magnet';
               const borderClass =
                 kind === 'speed'
                   ? 'border-cyan-400/80'
                   : kind === 'freeze'
                     ? 'border-sky-400/80'
-                    : 'border-rose-400/80';
+                    : kind === 'shield'
+                      ? 'border-emerald-400/80'
+                      : kind === 'hoverboard'
+                        ? 'border-amber-400/80'
+                        : 'border-rose-400/80';
               const iconBgClass =
                 kind === 'speed'
                   ? 'bg-cyan-500/20 text-cyan-300'
                   : kind === 'freeze'
                     ? 'bg-sky-500/20 text-sky-300'
-                    : 'bg-rose-500/20 text-rose-300';
+                    : kind === 'shield'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : kind === 'hoverboard'
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : 'bg-rose-500/20 text-rose-300';
               const subTextClass =
                 kind === 'speed'
                   ? 'text-cyan-300'
                   : kind === 'freeze'
                     ? 'text-sky-300'
-                    : 'text-amber-300';
+                    : kind === 'shield'
+                      ? 'text-emerald-300'
+                      : kind === 'hoverboard'
+                        ? 'text-amber-300'
+                        : 'text-amber-300';
               return (
                 <button
                   key={kind}
@@ -1298,6 +1410,10 @@ function CampusRunnerApp() {
                       <Zap className="h-5 w-5 fill-cyan-300" aria-hidden="true" />
                     ) : kind === 'freeze' ? (
                       <Snowflake className="h-5 w-5" aria-hidden="true" />
+                    ) : kind === 'shield' ? (
+                      <Shield className="h-5 w-5" aria-hidden="true" />
+                    ) : kind === 'hoverboard' ? (
+                      <Wind className="h-5 w-5" aria-hidden="true" />
                     ) : (
                       <Magnet className="h-5 w-5" aria-hidden="true" />
                     )}
@@ -1658,6 +1774,8 @@ function CampusRunnerApp() {
                     </button>
                   );
                 })()}
+
+                <PWAInstallButton />
               </div>
 
               {hud.bestScore > 0 && (
@@ -1748,7 +1866,9 @@ function CampusRunnerApp() {
                     {getCharacterById(hud.characterId).name}
                     <span className="mx-1.5 text-slate-500">·</span>
                     <span className="text-emerald-300">
-                      {getOutfitById(hud.outfitId)?.name ?? 'Original Fit'}
+                      {hud.outfitId === 'none'
+                        ? 'Original Fit'
+                        : getOutfitLabel(hud.outfitId)}
                     </span>
                   </div>
                   <div className="text-[10px] font-medium text-slate-400">
@@ -1950,7 +2070,7 @@ function CampusRunnerApp() {
               </div>
 
               {lockerTab === 'upgrades' ? (
-                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-h-[30vh] overflow-y-auto pr-0.5">
+                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 max-h-[30vh] overflow-y-auto pr-0.5">
                   {([
                     {
                       kind: 'speed' as UpgradeKind,
@@ -1975,6 +2095,22 @@ function CampusRunnerApp() {
                       accent: 'text-sky-300',
                       bar: 'bg-sky-400',
                       icon: <Snowflake className="h-5 w-5 text-sky-300" aria-hidden="true" />,
+                    },
+                    {
+                      kind: 'shield' as UpgradeKind,
+                      title: 'Shield Bubble',
+                      desc: 'Absorbs a crash or flying exam paper',
+                      accent: 'text-emerald-300',
+                      bar: 'bg-emerald-400',
+                      icon: <Shield className="h-5 w-5 text-emerald-300" aria-hidden="true" />,
+                    },
+                    {
+                      kind: 'hoverboard' as UpgradeKind,
+                      title: 'Hoverboard',
+                      desc: 'Glides over potholes & absorbs one crash',
+                      accent: 'text-amber-300',
+                      bar: 'bg-amber-400',
+                      icon: <Wind className="h-5 w-5 text-amber-300" aria-hidden="true" />,
                     },
                   ]).map((item) => {
                     const level = upgradesState[item.kind];
@@ -2127,13 +2263,27 @@ function CampusRunnerApp() {
                       </div>
                     );
                   })()}
-                  {CHARACTER_SKINS.filter((s) => s.category === lockerTab).map((skin) => {
+                  {CHARACTER_SKINS.filter((s) =>
+                    lockerTab === 'character'
+                      ? s.category === 'character'
+                      : s.category === 'outfit' ||
+                        (s.category === 'character' &&
+                          s.id !== hud.characterId &&
+                          hud.unlockedSkins.includes(s.id)),
+                  ).map((skin) => {
                     const isUnlocked = hud.unlockedSkins.includes(skin.id);
                     const isEquipped =
                       lockerTab === 'character'
                         ? hud.characterId === skin.id
                         : hud.outfitId === skin.id;
                     const canAfford = hud.bankedCoins >= skin.cost;
+                    const isBorrowedCharFit =
+                      lockerTab === 'outfit' && skin.category === 'character';
+                    const displayTitle =
+                      lockerTab === 'outfit' ? getOutfitLabel(skin.id) : skin.name;
+                    const displaySubtitle = isBorrowedCharFit
+                      ? `${skin.name}'s signature fit`
+                      : skin.subtitle;
                     const rarityClass =
                       skin.rarity === 'Legendary'
                         ? 'text-amber-300'
@@ -2178,21 +2328,21 @@ function CampusRunnerApp() {
                               </span>
                             ) : (
                               <span className="text-[11px] font-semibold text-slate-400">
-                                Unlocked
+                                {isBorrowedCharFit ? 'Shared Fit' : 'Unlocked'}
                               </span>
                             )}
                           </div>
 
                           <div className="mt-2 flex items-center justify-between gap-1.5">
                             <span className="font-display text-sm font-bold text-white leading-tight truncate">
-                              {skin.name}
+                              {displayTitle}
                             </span>
                             <span className={`text-[10px] font-bold uppercase tracking-wide shrink-0 ${rarityClass}`}>
                               {skin.badge ?? skin.rarity}
                             </span>
                           </div>
                           <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
-                            {skin.subtitle}
+                            {displaySubtitle}
                           </div>
                           <div className={`mt-1 text-[11px] font-semibold ${skin.scoreMultiplier > 1 ? 'text-emerald-300' : 'text-slate-500'}`}>
                             {skin.perkLabel}
@@ -2202,7 +2352,11 @@ function CampusRunnerApp() {
                         <button
                           type="button"
                           disabled={!isUnlocked && !canAfford}
-                          onClick={() => handleSkinAction(skin.id)}
+                          onClick={() =>
+                            lockerTab === 'outfit'
+                              ? engineRef.current?.selectOutfit(skin.id)
+                              : handleSkinAction(skin.id)
+                          }
                           className={`mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
                             isEquipped
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-default'
@@ -2216,7 +2370,7 @@ function CampusRunnerApp() {
                           {isEquipped ? (
                             'Selected'
                           ) : isUnlocked ? (
-                            'Select'
+                            lockerTab === 'outfit' ? 'Wear Fit' : 'Select'
                           ) : (
                             <>
                               <Lock className="h-3 w-3" aria-hidden="true" />
@@ -2309,8 +2463,49 @@ function CampusRunnerApp() {
           </div>
         )}
 
-      {/* GAME OVER SCREEN (solo OR waiting for race winner) */}
-      {isAuthenticated && hud.phase === 'gameover' && raceRoom?.status !== 'finished' && (
+      {/* LIVE SPECTATING BAR (eliminated during multiplayer race while rivals still run) */}
+      {isAuthenticated && hud.phase === 'gameover' && raceRoom?.status === 'racing' && hud.canSpectate && (
+        <div className="fixed bottom-6 left-1/2 z-30 -translate-x-1/2 w-[calc(100%-2rem)] max-w-md">
+          <div className="rounded-2xl border border-cyan-400/50 bg-slate-950/92 px-4 py-3.5 shadow-2xl">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-cyan-300">
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  Live Spectating · Eliminated
+                </div>
+                <div className="font-display text-base font-extrabold text-white truncate">
+                  {hud.spectateTargetName ?? 'Rival Runner'}
+                </div>
+                <div className="font-score text-[11px] text-slate-400">
+                  Your Score: {hud.score.toLocaleString()} · +{hud.coins} Coins
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.cycleSpectator()}
+                  className="rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 py-2 font-display text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+                >
+                  Next Rival
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLeaveRaceRoom}
+                  className="rounded-xl border border-white/15 bg-slate-900 px-3 py-2 font-display text-xs font-bold text-slate-200 hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                >
+                  Leave
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GAME OVER SCREEN (solo OR waiting for race winner when not spectating) */}
+      {isAuthenticated &&
+        hud.phase === 'gameover' &&
+        raceRoom?.status !== 'finished' &&
+        !(raceRoom?.status === 'racing' && hud.canSpectate) && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/80 p-5">
           <div className="w-full max-w-md rounded-2xl border border-rose-500/35 bg-slate-950/95 p-7 sm:p-8 text-center shadow-2xl">
             {isNewGlobalLeader && (
@@ -2352,9 +2547,11 @@ function CampusRunnerApp() {
                 </div>
               </div>
               <div>
-                <div className="text-xs font-medium text-slate-400">Total Coin Bank</div>
+                <div className="text-xs font-medium text-slate-400">
+                  {hud.closeCalls > 0 ? 'Close Calls' : 'Total Coin Bank'}
+                </div>
                 <div className="mt-1 font-score text-lg font-semibold text-amber-300">
-                  {hud.bankedCoins.toLocaleString()}
+                  {hud.closeCalls > 0 ? hud.closeCalls : hud.bankedCoins.toLocaleString()}
                 </div>
               </div>
             </div>
@@ -2467,6 +2664,7 @@ function CampusRunnerApp() {
         <RaceLobbyModal
           room={raceRoom}
           playerId={racePlayerId}
+          publicRooms={publicRooms}
           initialJoinCode={raceJoinCode}
           connecting={raceConnecting}
           error={raceError}
@@ -2476,7 +2674,9 @@ function CampusRunnerApp() {
             setRaceOpen(false);
             handleRequestSignIn();
           }}
-          onCreateRoom={() => void handleCreateRaceRoom()}
+          onCreateRoom={(isPublic) => void handleCreateRaceRoom(isPublic)}
+          onQuickMatch={() => void handleQuickMatch()}
+          onRefreshPublicRooms={handleRefreshPublicRooms}
           onJoinRoom={(code) => void handleJoinRaceRoom(code)}
           onToggleReady={(ready) => raceClientRef.current?.setReady(ready)}
           onStartRace={() => raceClientRef.current?.startRace()}

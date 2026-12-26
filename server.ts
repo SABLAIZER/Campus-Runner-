@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import type {
   ClientToServerMessage,
+  PublicRaceRoomSummary,
   RacePowerUpKind,
   RaceRoomSnapshot,
   RaceStatus,
@@ -62,6 +63,7 @@ interface ServerRoom {
   countdownEndsAt: number | null;
   startedAt: number | null;
   winnerId: string | null;
+  isPublic: boolean;
   players: Map<string, ServerPlayer>;
   countdownTimer: ReturnType<typeof setTimeout> | null;
   updatedAt: number;
@@ -116,7 +118,7 @@ function clampNum(raw: unknown, min: number, max: number, fallback: number): num
 }
 
 function sanitizePowerUp(raw: unknown): RacePowerUpKind {
-  if (raw === 'speed' || raw === 'magnet' || raw === 'freeze') return raw;
+  if (raw === 'speed' || raw === 'magnet' || raw === 'freeze' || raw === 'shield' || raw === 'hoverboard') return raw;
   return null;
 }
 
@@ -124,6 +126,24 @@ function sendJson(ws: WebSocket, payload: ServerToClientMessage): void {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(payload));
   }
+}
+
+function getPublicRoomSummaries(): PublicRaceRoomSummary[] {
+  const list: PublicRaceRoomSummary[] = [];
+  for (const room of rooms.values()) {
+    if (!room.isPublic || room.status !== 'lobby') continue;
+    const activePlayers = Array.from(room.players.values()).filter((p) => p.connected);
+    if (activePlayers.length === 0 || activePlayers.length >= MAX_PLAYERS_PER_ROOM) continue;
+    const host = room.players.get(room.hostId);
+    list.push({
+      code: room.code,
+      hostName: host?.name ?? activePlayers[0].name,
+      playerCount: activePlayers.length,
+      maxPlayers: MAX_PLAYERS_PER_ROOM,
+      status: room.status,
+    });
+  }
+  return list.slice(0, 12);
 }
 
 function toSnapshot(room: ServerRoom): RaceRoomSnapshot {
@@ -136,6 +156,7 @@ function toSnapshot(room: ServerRoom): RaceRoomSnapshot {
     startedAt: room.startedAt,
     winnerId: room.winnerId,
     maxPlayers: MAX_PLAYERS_PER_ROOM,
+    isPublic: room.isPublic,
     players: Array.from(room.players.values()).map((p) => ({
       id: p.id,
       name: p.name,
@@ -270,6 +291,68 @@ function handleMessage(ws: WebSocket, rawText: string): void {
 
   if (!msg || typeof msg.type !== 'string') return;
 
+  if (msg.type === 'list_public_rooms') {
+    sendJson(ws, { type: 'public_rooms', rooms: getPublicRoomSummaries() });
+    return;
+  }
+
+  if (msg.type === 'quick_match') {
+    removePlayerFromCurrentRoom(ws);
+    // Find an open public lobby with space
+    let targetRoom: ServerRoom | null = null;
+    for (const r of rooms.values()) {
+      if (!r.isPublic || r.status !== 'lobby') continue;
+      const activeCount = Array.from(r.players.values()).filter((p) => p.connected).length;
+      if (activeCount > 0 && activeCount < MAX_PLAYERS_PER_ROOM) {
+        targetRoom = r;
+        break;
+      }
+    }
+    const player: ServerPlayer = {
+      id: meta.playerId,
+      ws,
+      name: sanitizeName(msg.name),
+      skin: sanitizeSkin(msg.skin),
+      ready: true,
+      connected: true,
+      alive: true,
+      hearts: 3,
+      score: 0,
+      coins: 0,
+      distance: 0,
+      placement: null,
+      eliminatedAt: null,
+      lastStateAt: 0,
+      powerUp: null,
+      powerUpSeq: 0,
+      hitSeq: 0,
+    };
+    if (targetRoom) {
+      targetRoom.players.set(player.id, player);
+      meta.roomCode = targetRoom.code;
+      broadcastRoomState(targetRoom);
+      return;
+    }
+    const code = generateRoomCode();
+    const room: ServerRoom = {
+      code,
+      hostId: player.id,
+      status: 'lobby',
+      seed: generateSeed(),
+      countdownEndsAt: null,
+      startedAt: null,
+      winnerId: null,
+      isPublic: true,
+      players: new Map([[player.id, player]]),
+      countdownTimer: null,
+      updatedAt: Date.now(),
+    };
+    rooms.set(code, room);
+    meta.roomCode = code;
+    broadcastRoomState(room);
+    return;
+  }
+
   if (msg.type === 'create_room') {
     removePlayerFromCurrentRoom(ws);
     const code = generateRoomCode();
@@ -300,6 +383,7 @@ function handleMessage(ws: WebSocket, rawText: string): void {
       countdownEndsAt: null,
       startedAt: null,
       winnerId: null,
+      isPublic: Boolean(msg.isPublic),
       players: new Map([[player.id, player]]),
       countdownTimer: null,
       updatedAt: Date.now(),

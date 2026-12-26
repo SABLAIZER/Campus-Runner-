@@ -145,13 +145,27 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
 ];
 
 export type CharacterId = 'default' | 'ama' | 'kwame' | 'efua' | 'kofi';
-export type OutfitId = 'none' | 'lab_coat' | 'sports_kit' | 'engineering' | 'kente_grad';
+export type OutfitId = 'none' | SkinId;
 
 export function isCharacterId(id: string): id is CharacterId {
   return id === 'default' || id === 'ama' || id === 'kwame' || id === 'efua' || id === 'kofi';
 }
 
 export function isOutfitId(id: string): id is Exclude<OutfitId, 'none'> {
+  return (
+    id === 'default' ||
+    id === 'ama' ||
+    id === 'kwame' ||
+    id === 'efua' ||
+    id === 'kofi' ||
+    id === 'lab_coat' ||
+    id === 'sports_kit' ||
+    id === 'engineering' ||
+    id === 'kente_grad'
+  );
+}
+
+export function isCampusOutfitId(id: string): id is 'lab_coat' | 'sports_kit' | 'engineering' | 'kente_grad' {
   return id === 'lab_coat' || id === 'sports_kit' || id === 'engineering' || id === 'kente_grad';
 }
 
@@ -165,7 +179,24 @@ export function getCharacterById(id: CharacterId): CharacterSkin {
 
 export function getOutfitById(id: OutfitId): CharacterSkin | null {
   if (id === 'none') return null;
-  return CHARACTER_SKINS.find((s) => s.id === id && s.category === 'outfit') ?? null;
+  return CHARACTER_SKINS.find((s) => s.id === id) ?? null;
+}
+
+export function getOutfitLabel(id: SkinId): string {
+  switch (id) {
+    case 'default':
+      return 'Sage Hoodie';
+    case 'ama':
+      return 'Varsity Jacket';
+    case 'kwame':
+      return 'Letterman Fit';
+    case 'efua':
+      return 'Purple Hoodie';
+    case 'kofi':
+      return 'Kente Bomber';
+    default:
+      return getSkinById(id).name;
+  }
 }
 
 export function getLoadoutScoreMultiplier(characterId: CharacterId, outfitId: OutfitId): number {
@@ -215,7 +246,7 @@ export function loadLoadoutState(unlockedSkins: SkinId[], fallbackLegacy?: SkinI
   } catch {
     // fall back to legacy single selection
   }
-  if (fallbackLegacy && isOutfitId(fallbackLegacy) && has(fallbackLegacy)) {
+  if (fallbackLegacy && isCampusOutfitId(fallbackLegacy) && has(fallbackLegacy)) {
     return { characterId: 'default', outfitId: fallbackLegacy };
   }
   if (fallbackLegacy && isCharacterId(fallbackLegacy) && has(fallbackLegacy)) {

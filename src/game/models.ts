@@ -2982,3 +2982,311 @@ export function createCampusGate(signTexture: THREE.Texture, pillarColor: number
   return group;
 }
 
+// ---------- NEW POWER-UPS: SHIELD & HOVERBOARD ----------
+
+export function createShieldCollectible(): THREE.Group {
+  const group = new THREE.Group();
+
+  // Translucent energy shell
+  const orbMat = new THREE.MeshStandardMaterial({
+    color: 0x34d399,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.7,
+    roughness: 0.15,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 0.42,
+  });
+  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.56, 1), orbMat);
+  group.add(orb);
+
+  // Metallic crest shield core inside bubble
+  const shieldShape = new THREE.Shape();
+  shieldShape.moveTo(0, 0.34);
+  shieldShape.lineTo(0.28, 0.2);
+  shieldShape.lineTo(0.22, -0.1);
+  shieldShape.lineTo(0, -0.34);
+  shieldShape.lineTo(-0.22, -0.1);
+  shieldShape.lineTo(-0.28, 0.2);
+  shieldShape.closePath();
+
+  const crestGeo = new THREE.ExtrudeGeometry(shieldShape, {
+    depth: 0.08,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.025,
+    bevelSegments: 2,
+  });
+  crestGeo.center();
+  const crestMat = new THREE.MeshStandardMaterial({
+    color: 0xecfdf5,
+    emissive: 0x34d399,
+    emissiveIntensity: 0.55,
+    metalness: 0.75,
+    roughness: 0.22,
+  });
+  const crest = new THREE.Mesh(crestGeo, crestMat);
+  group.add(crest);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x6ee7b7,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.032, 8, 28), ringMat);
+  ring.rotation.x = Math.PI / 2.2;
+  group.add(ring);
+
+  return group;
+}
+
+export function createHoverboardMesh(): THREE.Group {
+  const group = new THREE.Group();
+
+  const deckShape = new THREE.Shape();
+  deckShape.moveTo(-0.34, -0.82);
+  deckShape.quadraticCurveTo(0, -1.16, 0.34, -0.82);
+  deckShape.lineTo(0.38, 0.78);
+  deckShape.quadraticCurveTo(0, 1.12, -0.38, 0.78);
+  deckShape.closePath();
+
+  const deckGeo = new THREE.ExtrudeGeometry(deckShape, {
+    depth: 0.09,
+    bevelEnabled: true,
+    bevelThickness: 0.03,
+    bevelSize: 0.03,
+    bevelSegments: 2,
+  });
+  deckGeo.rotateX(Math.PI / 2);
+  deckGeo.center();
+
+  const deckMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    metalness: 0.65,
+    roughness: 0.28,
+  });
+  const deck = new THREE.Mesh(deckGeo, deckMat);
+  group.add(deck);
+
+  // Glowing neon deck stripe
+  const stripeMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+  });
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 1.48), stripeMat);
+  stripe.position.y = 0.075;
+  group.add(stripe);
+
+  // Dual glowing thruster pads beneath deck
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.9,
+  });
+  for (const gz of [-0.55, 0.55]) {
+    const pad = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.035, 8, 20), glowMat);
+    pad.rotation.x = Math.PI / 2;
+    pad.position.set(0, -0.07, gz);
+    group.add(pad);
+  }
+
+  // Rear cyan exhaust fins
+  const finMat = new THREE.MeshStandardMaterial({
+    color: 0x06b6d4,
+    emissive: 0x22d3ee,
+    emissiveIntensity: 1.35,
+    roughness: 0.25,
+  });
+  for (const fx of [-0.26, 0.26]) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.34), finMat);
+    fin.position.set(fx, 0.04, 0.85);
+    group.add(fin);
+  }
+
+  return group;
+}
+
+export function createHoverboardCollectible(): THREE.Group {
+  const group = new THREE.Group();
+  const miniBoard = createHoverboardMesh();
+  miniBoard.scale.setScalar(0.68);
+  miniBoard.rotation.z = 0.32;
+  miniBoard.rotation.x = 0.25;
+  group.add(miniBoard);
+
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(0.64, 0.028, 8, 26),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.78 }),
+  );
+  halo.rotation.x = Math.PI / 2.3;
+  group.add(halo);
+  return group;
+}
+
+// ---------- LECTURER ATTACK PROJECTILE (Chalk & Red Exam Folio) ----------
+
+export function createLecturerProjectile(): THREE.Group {
+  const group = new THREE.Group();
+  const paperMat = new THREE.MeshStandardMaterial({
+    color: 0xfef2f2,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.55,
+    roughness: 0.5,
+  });
+  const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.84), paperMat);
+  group.add(sheet);
+
+  const bandMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0xef4444,
+    emissiveIntensity: 1.4,
+  });
+  const band = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.11, 0.14), bandMat);
+  group.add(band);
+
+  const aura = new THREE.Mesh(
+    new THREE.TorusGeometry(0.56, 0.04, 8, 20),
+    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85 }),
+  );
+  aura.rotation.x = Math.PI / 2;
+  group.add(aura);
+
+  return group;
+}
+
+// ---------- DISTINCT CAMPUS ZONE ROADSIDE LANDMARKS ----------
+
+export function createCampusZoneLandmark(zoneIndex: number): THREE.Group {
+  const group = new THREE.Group();
+  const idx = ((zoneIndex % 5) + 5) % 5;
+
+  if (idx === 0) {
+    // University of Ghana — Golden Clock Tower / Balme Dome accent
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 1.4, 2.2),
+      new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.8 }),
+    );
+    base.position.y = 0.7;
+    group.add(base);
+    const tower = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 5.2, 1.5),
+      new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.6 }),
+    );
+    tower.position.y = 4.0;
+    tower.castShadow = true;
+    group.add(tower);
+    const dial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 0.12, 18),
+      new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfacc15, emissiveIntensity: 0.6 }),
+    );
+    dial.rotation.z = Math.PI / 2;
+    dial.position.set(0.78, 5.4, 0);
+    group.add(dial);
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(1.28, 1.4, 4),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.4, roughness: 0.35 }),
+    );
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = 7.3;
+    group.add(roof);
+  } else if (idx === 1) {
+    // KNUST — Giant Engineering Golden Gear Monument
+    const ped = new THREE.Mesh(
+      new THREE.BoxGeometry(2.0, 1.8, 2.0),
+      new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.7 }),
+    );
+    ped.position.y = 0.9;
+    group.add(ped);
+    const gear = new THREE.Mesh(
+      new THREE.TorusGeometry(1.45, 0.28, 10, 12),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.75, roughness: 0.25 }),
+    );
+    gear.position.y = 3.55;
+    gear.rotation.y = Math.PI / 2;
+    gear.castShadow = true;
+    group.add(gear);
+    const inner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.55, 0.42, 12),
+      new THREE.MeshStandardMaterial({ color: 0x166534, metalness: 0.4, roughness: 0.35 }),
+    );
+    inner.rotation.z = Math.PI / 2;
+    inner.position.y = 3.55;
+    group.add(inner);
+  } else if (idx === 2) {
+    // UCC — Coastal Lighthouse Tower (terracotta & cream stripes)
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.68, 1.15, 6.2, 14),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.75 }),
+    );
+    body.position.y = 3.1;
+    body.castShadow = true;
+    group.add(body);
+    const stripe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.84, 0.96, 1.5, 14),
+      new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.7 }),
+    );
+    stripe.position.y = 3.2;
+    group.add(stripe);
+    const lantern = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.52, 0.52, 0.85, 12),
+      new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 1.4 }),
+    );
+    lantern.position.y = 6.6;
+    group.add(lantern);
+    const cap = new THREE.Mesh(
+      new THREE.ConeGeometry(0.75, 0.9, 12),
+      new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.6 }),
+    );
+    cap.position.y = 7.45;
+    group.add(cap);
+  } else if (idx === 3) {
+    // Ashesi — Modernist Red & Sandstone Courtyard Sculpture
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.3, 1.5, 0.8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.8 }),
+    );
+    plinth.position.y = 0.4;
+    group.add(plinth);
+    const arc = new THREE.Mesh(
+      new THREE.TorusGeometry(1.6, 0.24, 10, 24, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.45, metalness: 0.3 }),
+    );
+    arc.position.y = 0.9;
+    arc.rotation.y = Math.PI / 2;
+    arc.castShadow = true;
+    group.add(arc);
+    const orb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.62, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 0.45, metalness: 0.7 }),
+    );
+    orb.position.y = 2.9;
+    group.add(orb);
+  } else {
+    // UPSA — Sleek Glass Skyline Spire with Cyan Accent
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.8, 6.8, 1.8),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.18 }),
+    );
+    glass.position.y = 3.4;
+    glass.castShadow = true;
+    group.add(glass);
+    const glow = new THREE.Mesh(
+      new THREE.BoxGeometry(1.9, 0.32, 1.9),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.5 }),
+    );
+    glow.position.y = 5.4;
+    group.add(glow);
+    const spire = new THREE.Mesh(
+      new THREE.ConeGeometry(0.28, 2.2, 6),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.9 }),
+    );
+    spire.position.y = 7.9;
+    group.add(spire);
+  }
+
+  return group;
+}
+
+
