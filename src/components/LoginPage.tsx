@@ -249,7 +249,7 @@ export function LoginPage({ loadingProfile, externalError, onGuestPlay }: LoginP
 
   return (
     <main
-      className="fixed inset-0 z-40 flex flex-col items-center justify-between overflow-y-auto px-5 py-6 sm:px-10 sm:py-9 select-none"
+      className="fixed inset-0 z-40 flex flex-col items-center justify-between overflow-y-auto safe-screen-pad select-none"
       style={{
         backgroundColor: '#090c10',
         backgroundImage: isOn && theme

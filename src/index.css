@@ -23,6 +23,70 @@
   font-variant-numeric: tabular-nums;
 }
 
+.safe-screen-pad {
+  padding-top: max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.9rem));
+  padding-right: max(1.1rem, calc(env(safe-area-inset-right, 0px) + 0.85rem));
+  padding-bottom: max(1.1rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem));
+  padding-left: max(1.1rem, calc(env(safe-area-inset-left, 0px) + 0.85rem));
+}
+
+.safe-hud-top {
+  padding-top: max(0.75rem, calc(env(safe-area-inset-top, 0px) + 0.65rem));
+  padding-right: max(0.75rem, calc(env(safe-area-inset-right, 0px) + 0.65rem));
+  padding-left: max(0.75rem, calc(env(safe-area-inset-left, 0px) + 0.65rem));
+}
+
+.safe-modal-pad {
+  padding-top: max(1rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+  padding-right: max(1rem, calc(env(safe-area-inset-right, 0px) + 0.75rem));
+  padding-bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem));
+  padding-left: max(1rem, calc(env(safe-area-inset-left, 0px) + 0.75rem));
+}
+
+.safe-bottom-bar {
+  bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.65rem));
+}
+
+.safe-top-5 {
+  top: calc(env(safe-area-inset-top, 0px) + 1.25rem);
+}
+
+.safe-top-20 {
+  top: calc(env(safe-area-inset-top, 0px) + 5.25rem);
+}
+
+.safe-top-24 {
+  top: calc(env(safe-area-inset-top, 0px) + 6rem);
+}
+
+.safe-top-32 {
+  top: calc(env(safe-area-inset-top, 0px) + 8.25rem);
+}
+
+.safe-top-40 {
+  top: calc(env(safe-area-inset-top, 0px) + 10.25rem);
+}
+
+@media (min-width: 640px) {
+  .safe-screen-pad {
+    padding-top: max(2rem, calc(env(safe-area-inset-top, 0px) + 1rem));
+    padding-right: max(2rem, calc(env(safe-area-inset-right, 0px) + 1rem));
+    padding-bottom: max(2rem, calc(env(safe-area-inset-bottom, 0px) + 1rem));
+    padding-left: max(2rem, calc(env(safe-area-inset-left, 0px) + 1rem));
+  }
+  .safe-hud-top {
+    padding-top: max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+    padding-right: max(1.5rem, calc(env(safe-area-inset-right, 0px) + 0.75rem));
+    padding-left: max(1.5rem, calc(env(safe-area-inset-left, 0px) + 0.75rem));
+  }
+  .safe-top-20 {
+    top: calc(env(safe-area-inset-top, 0px) + 6rem);
+  }
+  .safe-top-24 {
+    top: calc(env(safe-area-inset-top, 0px) + 7rem);
+  }
+}
+
 @keyframes floatPop {
   0% {
     opacity: 0;

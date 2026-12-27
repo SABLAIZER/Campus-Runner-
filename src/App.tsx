@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
   AlertTriangle,
   Award,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -43,6 +44,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
+import { GameGuideModal } from './components/GameGuideModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoginPage } from './components/LoginPage';
@@ -225,6 +227,7 @@ function CampusRunnerApp() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [trophiesOpen, setTrophiesOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [streakOpen, setStreakOpen] = useState(false);
   const [loginStreakState, setLoginStreakState] = useState<LoginStreakState>(() => loadLoginStreak());
   const [lastStreakReward, setLastStreakReward] = useState<LoginStreakRewardDef | null>(null);
@@ -1588,7 +1591,7 @@ function CampusRunnerApp() {
 
       {/* TOP HUD (Visible during Playing & Game Over) */}
       {isAuthenticated && hud.phase !== 'start' && (
-        <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between gap-2 px-3 py-3 sm:px-6 sm:py-5">
+        <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between gap-2 safe-hud-top">
           {/* Top Left: Score */}
           <div className="pointer-events-auto min-w-0 rounded-xl border border-white/15 bg-slate-950/80 px-3 py-2 sm:px-4 sm:py-2.5 shadow-lg">
             <div className="flex items-center justify-between gap-2 sm:gap-3">
@@ -1714,7 +1717,7 @@ function CampusRunnerApp() {
         const pct = Math.max(0, Math.min(100, (hud.raceProgressMeters / hud.raceTargetDistance) * 100));
         const left = Math.max(0, hud.raceTargetDistance - hud.raceProgressMeters);
         return (
-          <div className="pointer-events-none fixed top-20 sm:top-24 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[250px]">
+          <div className="pointer-events-none fixed safe-top-20 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[250px]">
             <div className="rounded-xl border border-cyan-400/50 bg-slate-950/90 px-3 py-1.5 shadow-lg">
               <div className="flex items-center justify-between text-[10px] font-extrabold tracking-wide">
                 <span className="inline-flex items-center gap-1 text-cyan-300">
@@ -1736,7 +1739,7 @@ function CampusRunnerApp() {
 
       {/* Close-Race Indicator & Rival Trash-Talk */}
       {hud.phase === 'playing' && closeRaceInfo && raceRoom?.status === 'racing' && (
-        <div className="pointer-events-none fixed top-[128px] left-1/2 z-20 -translate-x-1/2">
+        <div className="pointer-events-none fixed safe-top-32 left-1/2 z-20 -translate-x-1/2">
           <div className="rounded-lg border border-amber-400/60 bg-slate-950/90 px-2.5 py-1 text-[10px] font-extrabold tracking-wide text-amber-300 shadow-lg animate-pulse whitespace-nowrap">
             {closeRaceInfo.gapMeters > 0
               ? `${closeRaceInfo.name} +${closeRaceInfo.gapMeters}m ahead`
@@ -1749,7 +1752,7 @@ function CampusRunnerApp() {
       {hud.phase === 'playing' && rivalChatter && (
         <div
           key={rivalChatter.id}
-          className="pointer-events-none fixed top-[160px] left-1/2 z-20 -translate-x-1/2"
+          className="pointer-events-none fixed safe-top-40 left-1/2 z-20 -translate-x-1/2"
         >
           <div className="rounded-xl border border-cyan-300/45 bg-slate-950/92 px-3 py-1.5 text-center shadow-xl whitespace-nowrap">
             <span className="text-[10px] font-extrabold text-cyan-300 mr-1.5">{rivalChatter.name}:</span>
@@ -1766,7 +1769,7 @@ function CampusRunnerApp() {
         const bossHp = hud.activeEvent.bossHp ?? 0;
         const bossMaxHp = hud.activeEvent.bossMaxHp ?? 3;
         return (
-          <div className="pointer-events-none fixed top-20 sm:top-24 left-1/2 z-20 -translate-x-1/2 w-[238px] sm:w-[276px]">
+          <div className="pointer-events-none fixed safe-top-20 left-1/2 z-20 -translate-x-1/2 w-[238px] sm:w-[276px]">
             <div
               className={`rounded-xl border bg-slate-950/92 px-3.5 py-2 shadow-xl ${
                 isBoss
@@ -1858,7 +1861,7 @@ function CampusRunnerApp() {
 
       {/* Active Power-Up Timer Bars */}
       {hud.phase === 'playing' && hud.activePowerUps.length > 0 && (
-        <div className="pointer-events-none fixed top-5 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[244px] space-y-2">
+        <div className="pointer-events-none fixed safe-top-5 left-1/2 z-20 -translate-x-1/2 w-[210px] sm:w-[244px] space-y-2">
           {hud.activePowerUps.map((pu) => {
             const isSpeed = pu.kind === 'speed';
             const isFreeze = pu.kind === 'freeze';
@@ -2063,7 +2066,7 @@ function CampusRunnerApp() {
 
       {/* Subtle Bottom Controls Hint during Play */}
       {hud.phase === 'playing' && (
-        <div className="pointer-events-none fixed bottom-4 left-1/2 z-10 -translate-x-1/2">
+        <div className="pointer-events-none fixed safe-bottom-bar left-1/2 z-10 -translate-x-1/2">
           <div className="rounded-lg bg-slate-950/70 px-3.5 py-1.5 text-[11px] sm:text-xs font-medium text-slate-200 whitespace-nowrap">
             <span className="sm:hidden">Swipe to Steer · Double-Tap Power-Up</span>
             <span className="hidden sm:inline">
@@ -2076,7 +2079,7 @@ function CampusRunnerApp() {
       {/* START SCREEN & LIVE SKIN WARDROBE */}
       {isAuthenticated && hud.phase === 'start' && (
         <main
-          className={`fixed inset-0 z-30 flex flex-col items-center justify-between p-5 sm:p-8 ${
+          className={`fixed inset-0 z-30 flex flex-col items-center justify-between safe-screen-pad ${
             skinsOpen
               ? 'bg-gradient-to-b from-slate-950/45 via-transparent to-slate-950/88 pointer-events-none'
               : 'bg-gradient-to-b from-slate-950/70 via-slate-950/25 to-slate-950/85'
@@ -2169,7 +2172,7 @@ function CampusRunnerApp() {
 
             {/* Row 2 on mobile / Right group on desktop */}
             <div className="flex w-full items-center justify-between gap-1.5 sm:w-auto sm:justify-end sm:gap-2 shrink-0">
-              <div className="grid w-full grid-cols-4 gap-1.5 sm:flex sm:w-auto sm:items-center sm:gap-2">
+              <div className="grid w-full grid-cols-5 gap-1.5 sm:flex sm:w-auto sm:items-center sm:gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -2178,10 +2181,10 @@ function CampusRunnerApp() {
                   }}
                   aria-label="Global leaderboard"
                   title="Global leaderboard"
-                  className="flex h-9 sm:h-11 sm:w-11 items-center justify-center gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                  className="flex h-12 flex-col sm:h-11 sm:w-11 sm:flex-row items-center justify-center gap-0.5 sm:gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
                 >
                   <Trophy className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                  <span className="text-[11px] font-bold text-slate-200 sm:hidden">Ranks</span>
+                  <span className="text-[10px] font-bold leading-none text-slate-200 sm:hidden">Ranks</span>
                 </button>
 
                 <button
@@ -2193,10 +2196,10 @@ function CampusRunnerApp() {
                   }}
                   aria-label="Achievements trophy room"
                   title="Trophy Room"
-                  className="relative flex h-9 sm:h-11 sm:w-11 items-center justify-center gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                  className="relative flex h-12 flex-col sm:h-11 sm:w-11 sm:flex-row items-center justify-center gap-0.5 sm:gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-amber-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
                 >
                   <Award className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                  <span className="text-[11px] font-bold text-slate-200 sm:hidden">Trophy</span>
+                  <span className="text-[10px] font-bold leading-none text-slate-200 sm:hidden">Trophy</span>
                   {claimableTrophiesCount > 0 && (
                     <span
                       aria-label={`${claimableTrophiesCount} trophy reward ready`}
@@ -2216,10 +2219,10 @@ function CampusRunnerApp() {
                   }}
                   aria-label="Daily challenge and missions"
                   title="Daily Challenge & Missions"
-                  className="relative flex h-9 sm:h-11 sm:w-11 items-center justify-center gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-emerald-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                  className="relative flex h-12 flex-col sm:h-11 sm:w-11 sm:flex-row items-center justify-center gap-0.5 sm:gap-1 rounded-xl border border-white/15 bg-slate-950/85 text-emerald-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
                 >
                   <ListChecks className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                  <span className="text-[11px] font-bold text-slate-200 sm:hidden">Tasks</span>
+                  <span className="text-[10px] font-bold leading-none text-slate-200 sm:hidden">Tasks</span>
                   {unclaimedMissionsCount > 0 && (
                     <span
                       aria-label={`${unclaimedMissionsCount} mission reward ready`}
@@ -2236,7 +2239,7 @@ function CampusRunnerApp() {
                     soundEngine.playUiClick();
                     openSkins(!skinsOpen);
                   }}
-                  className={`inline-flex h-9 sm:h-11 items-center justify-center gap-1 sm:gap-2 rounded-xl border px-2 sm:px-4 text-[11px] sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`inline-flex h-12 flex-col sm:h-11 sm:flex-row items-center justify-center gap-0.5 sm:gap-2 rounded-xl border px-1 sm:px-4 text-[10px] leading-none sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     skinsOpen
                       ? 'border-emerald-400/60 bg-emerald-500 text-slate-950'
                       : 'border-white/15 bg-slate-950/85 text-white hover:bg-slate-900'
@@ -2244,6 +2247,20 @@ function CampusRunnerApp() {
                 >
                   <Users className="h-4 w-4" aria-hidden="true" />
                   <span>{skinsOpen ? 'Close' : 'Locker'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiOpen();
+                    setGuideOpen(true);
+                  }}
+                  aria-label="Game guide"
+                  title="Game Guide"
+                  className="flex h-12 flex-col sm:h-11 sm:w-11 sm:flex-row items-center justify-center gap-0.5 sm:gap-1 rounded-xl border border-cyan-400/35 bg-slate-950/85 text-cyan-300 hover:bg-slate-900 transition-colors cursor-pointer shrink-0"
+                >
+                  <BookOpen className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                  <span className="text-[10px] font-bold leading-none text-slate-200 sm:hidden">Guide</span>
                 </button>
               </div>
 
@@ -2583,29 +2600,45 @@ function CampusRunnerApp() {
                 </div>
               </div>
 
-              <div className="w-full rounded-2xl border border-white/15 bg-slate-950/85 px-5 py-3.5 text-xs sm:text-sm text-slate-200">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiOpen();
+                  setGuideOpen(true);
+                }}
+                className="pointer-events-auto w-full rounded-2xl border border-white/15 bg-slate-950/85 px-4 py-3 text-left text-xs sm:text-sm text-slate-200 hover:border-cyan-400/45 hover:bg-slate-950/95 transition-colors cursor-pointer"
+              >
+                <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-display text-xs font-extrabold tracking-wide text-cyan-300">
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    Quick Guide · Avoid &amp; Grab
+                  </span>
+                  <span className="text-[11px] font-bold text-amber-300">
+                    Tap for full guide →
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
                   <div>
                     <div className="font-bold text-amber-300">Gold Coins</div>
-                    <div className="text-slate-300">Unlock rare runners</div>
-                </div>
-                <div>
-                  <div className="font-bold text-cyan-300">Energy & Magnet</div>
-                  <div className="text-slate-300">Boost shield & pull coins</div>
-                </div>
-                <div>
-                  <div className="font-bold text-sky-300">Time Freeze</div>
-                  <div className="text-slate-300">Slows fast levels down</div>
-                </div>
-                <div>
-                  <div className="inline-flex items-center gap-1 font-bold text-emerald-300">
-                    <Gift className="h-3.5 w-3.5" aria-hidden="true" />
-                    Mystery Gift
+                    <div className="text-slate-300 text-[11px] sm:text-xs">Unlock rare runners</div>
                   </div>
-                  <div className="text-slate-300">Jackpot coins & surprises</div>
+                  <div>
+                    <div className="font-bold text-cyan-300">Energy &amp; Magnet</div>
+                    <div className="text-slate-300 text-[11px] sm:text-xs">Boost shield &amp; pull coins</div>
+                  </div>
+                  <div>
+                    <div className="font-bold text-sky-300">Time Freeze</div>
+                    <div className="text-slate-300 text-[11px] sm:text-xs">Slows fast levels down</div>
+                  </div>
+                  <div>
+                    <div className="inline-flex items-center gap-1 font-bold text-emerald-300">
+                      <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+                      Mystery Gift
+                    </div>
+                    <div className="text-slate-300 text-[11px] sm:text-xs">Jackpot coins &amp; surprises</div>
                   </div>
                 </div>
-              </div>
+              </button>
             </div>
           ) : (
             <section
@@ -3202,7 +3235,7 @@ function CampusRunnerApp() {
             return b.distance - a.distance;
           });
         return (
-          <div className="pointer-events-none fixed top-24 sm:top-28 left-3 sm:left-6 z-20 w-44 sm:w-52 rounded-xl border border-cyan-400/35 bg-slate-950/85 px-3 py-2 shadow-xl">
+          <div className="pointer-events-none fixed safe-top-24 left-3 sm:left-6 z-20 w-44 sm:w-52 rounded-xl border border-cyan-400/35 bg-slate-950/85 px-3 py-2 shadow-xl">
             <div className="mb-1 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
               <span>Live Race</span>
               <span className="font-score text-slate-400">{raceRoom.code}</span>
@@ -3617,6 +3650,11 @@ function CampusRunnerApp() {
           playerName={displayName}
           onClose={() => setScoreCardOpen(false)}
         />
+      )}
+
+      {/* GAME GUIDE MODAL */}
+      {isAuthenticated && guideOpen && (
+        <GameGuideModal onClose={() => setGuideOpen(false)} />
       )}
     </div>
   );
