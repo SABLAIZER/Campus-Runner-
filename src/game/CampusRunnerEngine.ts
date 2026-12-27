@@ -813,7 +813,7 @@ export class CampusRunnerEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = this.isMobile ? 1.22 : 1.08;
     const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? this.mobilePixelRatioCap : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
@@ -938,8 +938,8 @@ export class CampusRunnerEngine {
     skyDome.frustumCulled = false;
     this.scene.add(skyDome);
 
-    // Outdoor golden-hour environment map on desktop for reflective coins, glass & puddles
-    if (!this.isMobile && !this.isSoftwareGl) {
+    // Outdoor golden-hour environment map so coins, glass, Trotro paint & campus colors stay bright & vibrant
+    if (!this.isSoftwareGl) {
       const envScene = new THREE.Scene();
       envScene.background = new THREE.Color(0x9bc4e2);
       const envSky = new THREE.Mesh(
@@ -1004,10 +1004,10 @@ export class CampusRunnerEngine {
     this.initWeatherSystems();
 
     // Dynamic sunlight rig paired with cool sky hemisphere fill
-    this.hemiLight = new THREE.HemisphereLight(0xaad2f5, 0x8a5d3b, 1.05);
+    this.hemiLight = new THREE.HemisphereLight(0xaad2f5, 0x8a5d3b, this.isMobile ? 1.32 : 1.05);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe4b3, 2.25);
+    this.sunLight = new THREE.DirectionalLight(0xffe4b3, this.isMobile ? 2.55 : 2.25);
     this.sunLight.position.set(18, 17, -14);
     this.sunLight.castShadow = !this.isSoftwareGl && !this.isMobile;
     const shadowSize = 2048;
@@ -1024,15 +1024,13 @@ export class CampusRunnerEngine {
     this.sunLight.shadow.normalBias = 0.028;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xffcf86, 0.85);
+    this.rimLight = new THREE.DirectionalLight(0xffcf86, this.isMobile ? 1.0 : 0.85);
     this.rimLight.position.set(-14, 10, -22);
     this.scene.add(this.rimLight);
 
-    if (!this.isMobile) {
-      const frontFill = new THREE.DirectionalLight(0xdbeafe, 0.58);
-      frontFill.position.set(-6, 9, 14);
-      this.scene.add(frontFill);
-    }
+    const frontFill = new THREE.DirectionalLight(0xdbeafe, this.isMobile ? 0.72 : 0.58);
+    frontFill.position.set(-6, 9, 14);
+    this.scene.add(frontFill);
 
     // Procedural Textures (cap anisotropy on mobile for faster fill rate)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -4985,10 +4983,11 @@ export class CampusRunnerEngine {
 
     lerpHex(this.hemiLight.color, a.hemiSky, b.hemiSky);
     lerpHex(this.hemiLight.groundColor, a.hemiGround, b.hemiGround);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(a.hemiInt, b.hemiInt, s);
+    const mobileLightBoost = this.isMobile ? 1.24 : 1.0;
+    this.hemiLight.intensity = THREE.MathUtils.lerp(a.hemiInt, b.hemiInt, s) * mobileLightBoost;
 
     lerpHex(this.sunLight.color, a.sunColor, b.sunColor);
-    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunInt, b.sunInt, s);
+    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunInt, b.sunInt, s) * (this.isMobile ? 1.14 : 1.0);
     this.sunLight.position.set(
       THREE.MathUtils.lerp(a.sunPos[0], b.sunPos[0], s),
       THREE.MathUtils.lerp(a.sunPos[1], b.sunPos[1], s),
@@ -4998,7 +4997,8 @@ export class CampusRunnerEngine {
 
     this.rimLight.intensity = THREE.MathUtils.lerp(a.rimInt, b.rimInt, s);
     this.skyUniforms.uNightMix.value = THREE.MathUtils.lerp(a.nightMix, b.nightMix, s);
-    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(a.exposure, b.exposure, s);
+    this.renderer.toneMappingExposure =
+      THREE.MathUtils.lerp(a.exposure, b.exposure, s) + (this.isMobile ? 0.14 : 0);
 
     // Override toward rich tropical twilight when Night Mode event is active
     const nm = this.nightEventBlend;

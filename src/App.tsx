@@ -2081,8 +2081,8 @@ function CampusRunnerApp() {
         <main
           className={`fixed inset-0 z-30 flex flex-col items-center justify-between safe-screen-pad ${
             skinsOpen
-              ? 'bg-gradient-to-b from-slate-950/45 via-transparent to-slate-950/88 pointer-events-none'
-              : 'bg-gradient-to-b from-slate-950/70 via-slate-950/25 to-slate-950/85'
+              ? 'bg-gradient-to-b from-slate-950/35 via-transparent to-slate-950/75 pointer-events-none'
+              : 'bg-gradient-to-b from-slate-950/42 via-transparent to-slate-950/65'
           }`}
         >
           {/* Top Utility Bar (guaranteed non-overlapping 2-row layout on phones, single row on sm+) */}
