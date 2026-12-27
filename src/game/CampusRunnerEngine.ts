@@ -482,7 +482,12 @@ export class CampusRunnerEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private textures: TextureBundle;
-  private envRenderTarget: THREE.WebGLRenderTarget;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private mobilePixelRatioCap = 1.0;
+  private perfFrameSum = 0;
+  private perfFrameCount = 0;
+  private propFrameToggle = false;
+  private particlePool: THREE.Mesh[] = [];
   private skyUniforms: {
     uTime: { value: number };
     uSunDir: { value: THREE.Vector3 };
@@ -809,21 +814,21 @@ export class CampusRunnerEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? 1.25 : 2;
+    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? this.mobilePixelRatioCap : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = this.isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isMobile;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.bgColorRef = new THREE.Color(0xf0caa0);
     this.scene.background = this.bgColorRef;
-    this.fogRef = new THREE.Fog(0xf0caa0, 44, 134);
+    this.fogRef = new THREE.Fog(0xf0caa0, this.isMobile ? 38 : 44, this.isMobile ? 118 : 134);
     this.scene.fog = this.fogRef;
 
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 220);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, this.isMobile ? 175 : 220);
     this.camera.position.set(0, 4.4, 7.6);
 
     // Dynamic Day-Sunset-Night Sky Dome with sun/moon scattering, stars & drifting clouds
@@ -837,7 +842,8 @@ export class CampusRunnerEngine {
       uSunColor: { value: new THREE.Color(1.0, 0.84, 0.56) },
       uNightMix: { value: 0.0 },
     };
-    const skyGeo = new THREE.SphereGeometry(175, 32, 20);
+    const skyGeo = new THREE.SphereGeometry(175, this.isMobile ? 20 : 32, this.isMobile ? 14 : 20);
+    const skyOctaves = this.isMobile ? 2 : 4;
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -878,7 +884,7 @@ export class CampusRunnerEngine {
         float fbm(vec2 p) {
           float v = 0.0;
           float a = 0.5;
-          for (int i = 0; i < 4; i++) {
+          for (int i = 0; i < ${skyOctaves}; i++) {
             v += a * noise(p);
             p *= 2.05;
             a *= 0.5;
@@ -932,47 +938,49 @@ export class CampusRunnerEngine {
     skyDome.frustumCulled = false;
     this.scene.add(skyDome);
 
-    // Outdoor golden-hour environment map so coins, glass, Trotro paint & puddles reflect real sky/sun
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x9bc4e2);
-    const envSky = new THREE.Mesh(
-      new THREE.SphereGeometry(20, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0x7ab4e0, side: THREE.BackSide }),
-    );
-    envScene.add(envSky);
-    const envSun = new THREE.Mesh(
-      new THREE.SphereGeometry(2.5, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xfff0c2 }),
-    );
-    envSun.position.set(10, 9, -15);
-    envScene.add(envSun);
-    const envHorizon = new THREE.Mesh(
-      new THREE.CylinderGeometry(18, 18, 6, 16, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xf2c997, side: THREE.BackSide }),
-    );
-    envHorizon.position.y = -1;
-    envScene.add(envHorizon);
-    const envGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 40),
-      new THREE.MeshBasicMaterial({ color: 0x6b533b }),
-    );
-    envGround.rotation.x = -Math.PI / 2;
-    envGround.position.y = -3.5;
-    envScene.add(envGround);
+    // Outdoor golden-hour environment map on desktop for reflective coins, glass & puddles
+    if (!this.isMobile && !this.isSoftwareGl) {
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x9bc4e2);
+      const envSky = new THREE.Mesh(
+        new THREE.SphereGeometry(20, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0x7ab4e0, side: THREE.BackSide }),
+      );
+      envScene.add(envSky);
+      const envSun = new THREE.Mesh(
+        new THREE.SphereGeometry(2.5, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xfff0c2 }),
+      );
+      envSun.position.set(10, 9, -15);
+      envScene.add(envSun);
+      const envHorizon = new THREE.Mesh(
+        new THREE.CylinderGeometry(18, 18, 6, 16, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xf2c997, side: THREE.BackSide }),
+      );
+      envHorizon.position.y = -1;
+      envScene.add(envHorizon);
+      const envGround = new THREE.Mesh(
+        new THREE.PlaneGeometry(40, 40),
+        new THREE.MeshBasicMaterial({ color: 0x6b533b }),
+      );
+      envGround.rotation.x = -Math.PI / 2;
+      envGround.position.y = -3.5;
+      envScene.add(envGround);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envRenderTarget = pmrem.fromScene(envScene, 0.05);
-    this.scene.environment = this.envRenderTarget.texture;
-    pmrem.dispose();
-    envScene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        (obj.material as THREE.Material).dispose();
-      }
-    });
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envRenderTarget = pmrem.fromScene(envScene, 0.05);
+      this.scene.environment = this.envRenderTarget.texture;
+      pmrem.dispose();
+      envScene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          (obj.material as THREE.Material).dispose();
+        }
+      });
+    }
 
-    // Subtle sunlit floating golden dust motes
-    const moteCount = 90;
+    // Subtle sunlit floating golden dust motes (skipped on mobile to save per-frame buffer uploads)
+    const moteCount = this.isMobile ? 1 : 90;
     const motePos = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
       motePos[i * 3] = (Math.random() - 0.5) * 18;
@@ -989,6 +997,7 @@ export class CampusRunnerEngine {
       depthWrite: false,
     });
     this.dustPoints = new THREE.Points(moteGeo, moteMat);
+    this.dustPoints.visible = !this.isMobile;
     this.scene.add(this.dustPoints);
 
     // Dynamic tropical rain & Harmattan dust storm particle layers
@@ -1000,8 +1009,8 @@ export class CampusRunnerEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xffe4b3, 2.25);
     this.sunLight.position.set(18, 17, -14);
-    this.sunLight.castShadow = !this.isSoftwareGl;
-    const shadowSize = this.isMobile ? 1024 : 2048;
+    this.sunLight.castShadow = !this.isSoftwareGl && !this.isMobile;
+    const shadowSize = 2048;
     this.sunLight.shadow.mapSize.width = shadowSize;
     this.sunLight.shadow.mapSize.height = shadowSize;
     this.sunLight.shadow.radius = 3.2;
@@ -1019,12 +1028,15 @@ export class CampusRunnerEngine {
     this.rimLight.position.set(-14, 10, -22);
     this.scene.add(this.rimLight);
 
-    const frontFill = new THREE.DirectionalLight(0xdbeafe, 0.58);
-    frontFill.position.set(-6, 9, 14);
-    this.scene.add(frontFill);
+    if (!this.isMobile) {
+      const frontFill = new THREE.DirectionalLight(0xdbeafe, 0.58);
+      frontFill.position.set(-6, 9, 14);
+      this.scene.add(frontFill);
+    }
 
-    // Procedural Textures
-    this.textures = createCampusTextures(this.renderer.capabilities.getMaxAnisotropy());
+    // Procedural Textures (cap anisotropy on mobile for faster fill rate)
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.textures = createCampusTextures(this.isMobile ? Math.min(2, maxAniso) : maxAniso);
 
     // Characters
     this.player = createPlayerRig(this.textures, this.selectedCharacter, this.selectedOutfit);
@@ -1990,7 +2002,10 @@ export class CampusRunnerEngine {
       disposeObject3D(col.mesh);
     }
     this.collectibles = [];
-    for (const p of this.particles) this.scene.remove(p.mesh);
+    for (const p of this.particles) {
+      p.mesh.visible = false;
+      this.particlePool.push(p.mesh);
+    }
     this.particles = [];
     for (const sw of this.shockwaves) {
       this.scene.remove(sw.mesh);
@@ -2657,15 +2672,25 @@ export class CampusRunnerEngine {
             ? this.bluePartMat
             : this.redPartMat;
 
-    const maxParticles = this.isMobile ? 60 : 95;
+    const maxParticles = this.isMobile ? 28 : 95;
     for (let i = 0; i < count; i++) {
       if (this.particles.length >= maxParticles) {
         const oldest = this.particles.shift();
-        if (oldest) this.scene.remove(oldest.mesh);
+        if (oldest) {
+          oldest.mesh.visible = false;
+          this.particlePool.push(oldest.mesh);
+        }
       }
-      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      let mesh = this.particlePool.pop();
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.particleGeo, mat);
+        this.scene.add(mesh);
+      } else {
+        mesh.material = mat;
+        mesh.scale.setScalar(1);
+        mesh.visible = true;
+      }
       mesh.position.set(x, y, z);
-      this.scene.add(mesh);
       this.particles.push({
         mesh,
         vx: (Math.random() - 0.5) * 6.5,
@@ -2823,9 +2848,9 @@ export class CampusRunnerEngine {
     });
 
     // 5. Smooth radial 3D particle burst (equatorial ring + rising swirling crown sparks)
-    const maxParticles = this.isMobile ? 64 : 112;
-    const ringCount = this.isMobile ? 12 : 18;
-    const crownCount = this.isMobile ? 8 : 14;
+    const maxParticles = this.isMobile ? 32 : 112;
+    const ringCount = this.isMobile ? 8 : 18;
+    const crownCount = this.isMobile ? 5 : 14;
     const originY = this.playerY + 0.95;
 
     const pushSpark = (
@@ -2840,9 +2865,19 @@ export class CampusRunnerEngine {
     ) => {
       if (this.particles.length >= maxParticles) {
         const oldest = this.particles.shift();
-        if (oldest) this.scene.remove(oldest.mesh);
+        if (oldest) {
+          oldest.mesh.visible = false;
+          this.particlePool.push(oldest.mesh);
+        }
       }
-      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      let mesh = this.particlePool.pop();
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.particleGeo, mat);
+        this.scene.add(mesh);
+      } else {
+        mesh.material = mat;
+        mesh.visible = true;
+      }
       mesh.position.set(this.playerX, originY, 0);
       mesh.scale.setScalar(0.35);
       mesh.rotation.set(
@@ -2850,7 +2885,6 @@ export class CampusRunnerEngine {
         Math.random() * Math.PI,
         Math.random() * Math.PI,
       );
-      this.scene.add(mesh);
       this.particles.push({
         mesh,
         vx,
@@ -2997,8 +3031,26 @@ export class CampusRunnerEngine {
   private tick(): void {
     if (this.disposed || this.contextLost) return;
     const now = performance.now();
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    const rawMs = now - this.lastTime;
+    const dt = Math.min(0.05, Math.max(0.001, rawMs / 1000));
     this.lastTime = now;
+
+    // Auto-quality safety net on budget Android phones: step pixel ratio down to 0.8 if FPS stays low
+    if (this.isMobile && this.phase === 'playing' && !this.paused && this.mobilePixelRatioCap > 0.8) {
+      if (rawMs > 5 && rawMs < 200) {
+        this.perfFrameSum += rawMs;
+        this.perfFrameCount++;
+        if (this.perfFrameCount >= 70) {
+          const avgMs = this.perfFrameSum / this.perfFrameCount;
+          this.perfFrameSum = 0;
+          this.perfFrameCount = 0;
+          if (avgMs > 29) {
+            this.mobilePixelRatioCap = 0.8;
+            this.renderer.setPixelRatio(0.8);
+          }
+        }
+      }
+    }
 
     this.update(dt, now * 0.001);
     this.renderer.render(this.scene, this.camera);
@@ -3435,7 +3487,7 @@ export class CampusRunnerEngine {
     if (this.selectedTrail !== 'none') {
       this.runTrailTimer -= dt;
       if (this.runTrailTimer <= 0) {
-        this.runTrailTimer = 0.11;
+        this.runTrailTimer = this.isMobile ? 0.22 : 0.11;
         const tDef = getTrailStyle(this.selectedTrail);
         this.spawnBurst(this.playerX, this.playerY + hoverLift + 0.3, 0.35, tDef.particleColor, 1);
       }
@@ -4698,33 +4750,39 @@ export class CampusRunnerEngine {
 
   private animateCampusProps(timeSec: number): void {
     this.skyUniforms.uTime.value = timeSec;
+    this.propFrameToggle = !this.propFrameToggle;
 
-    // Gentle sunlit golden dust drift
-    const dustAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < dustAttr.count; i++) {
-      let y = dustAttr.getY(i) + Math.sin(timeSec * 0.7 + i) * 0.0025;
-      let z = dustAttr.getZ(i) + 0.03;
-      if (z > 10) z = -38;
-      if (y > 7.2) y = 0.8;
-      if (y < 0.5) y = 6.5;
-      dustAttr.setY(i, y);
-      dustAttr.setZ(i, z);
+    // Gentle sunlit golden dust drift (desktop only)
+    if (!this.isMobile) {
+      const dustAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < dustAttr.count; i++) {
+        let y = dustAttr.getY(i) + Math.sin(timeSec * 0.7 + i) * 0.0025;
+        let z = dustAttr.getZ(i) + 0.03;
+        if (z > 10) z = -38;
+        if (y > 7.2) y = 0.8;
+        if (y < 0.5) y = 6.5;
+        dustAttr.setY(i, y);
+        dustAttr.setZ(i, z);
+      }
+      dustAttr.needsUpdate = true;
     }
-    dustAttr.needsUpdate = true;
 
+    const animateFlagsThisFrame = !this.isMobile || this.propFrameToggle;
     for (let ci = 0; ci < this.chunks.length; ci++) {
       const chunk = this.chunks[ci];
-      for (const flag of chunk.flags) {
-        const pos = flag.cloth.geometry.attributes.position as THREE.BufferAttribute;
-        const base = flag.basePositions;
-        for (let i = 0; i < pos.count; i++) {
-          const x = base[i * 3];
-          const y = base[i * 3 + 1];
-          const factor = Math.max(0, x / 2.6);
-          const wave = Math.sin(timeSec * 6.5 - x * 2.4 + y * 0.8) * 0.16 * factor;
-          pos.setZ(i, wave);
+      if (animateFlagsThisFrame && chunk.z > -68 && chunk.z < 12) {
+        for (const flag of chunk.flags) {
+          const pos = flag.cloth.geometry.attributes.position as THREE.BufferAttribute;
+          const base = flag.basePositions;
+          for (let i = 0; i < pos.count; i++) {
+            const x = base[i * 3];
+            const y = base[i * 3 + 1];
+            const factor = Math.max(0, x / 2.6);
+            const wave = Math.sin(timeSec * 6.5 - x * 2.4 + y * 0.8) * 0.16 * factor;
+            pos.setZ(i, wave);
+          }
+          pos.needsUpdate = true;
         }
-        pos.needsUpdate = true;
       }
 
       for (let pi = 0; pi < chunk.palmCrowns.length; pi++) {
@@ -4754,7 +4812,8 @@ export class CampusRunnerEngine {
       const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.scene.remove(p.mesh);
+        p.mesh.visible = false;
+        this.particlePool.push(p.mesh);
         this.particles.splice(i, 1);
         continue;
       }
@@ -5062,7 +5121,7 @@ export class CampusRunnerEngine {
     this.harmattanDustTex.colorSpace = THREE.SRGBColorSpace;
 
     // 1. Tropical Rain angled falling streaks (single draw call)
-    const rainCount = 460;
+    const rainCount = this.isMobile ? 160 : 460;
     const rainPositions = new Float32Array(rainCount * 2 * 3);
     this.rainBaseX = new Float32Array(rainCount);
     this.rainBaseY = new Float32Array(rainCount);
@@ -5090,7 +5149,7 @@ export class CampusRunnerEngine {
     this.scene.add(this.rainLines);
 
     // 2. Road-level Rain Splashes
-    const splashCount = 110;
+    const splashCount = this.isMobile ? 40 : 110;
     const splashPositions = new Float32Array(splashCount * 3);
     this.rainSplashVel = new Float32Array(splashCount);
     for (let i = 0; i < splashCount; i++) {
@@ -5115,7 +5174,7 @@ export class CampusRunnerEngine {
     this.scene.add(this.rainSplashes);
 
     // 3. Harmattan Swirling Dust Clouds
-    const harmattanCount = 300;
+    const harmattanCount = this.isMobile ? 100 : 300;
     const hPositions = new Float32Array(harmattanCount * 3);
     this.harmattanVel = new Float32Array(harmattanCount);
     for (let i = 0; i < harmattanCount; i++) {
@@ -5140,7 +5199,7 @@ export class CampusRunnerEngine {
     this.scene.add(this.harmattanPoints);
 
     // 4. Harmattan Horizontal Cross-Wind Dust Streaks
-    const streakCount = 110;
+    const streakCount = this.isMobile ? 45 : 110;
     const sPositions = new Float32Array(streakCount * 2 * 3);
     this.harmattanStreakSpeeds = new Float32Array(streakCount);
     this.harmattanStreakLen = new Float32Array(streakCount);
@@ -5336,7 +5395,8 @@ export class CampusRunnerEngine {
 
   private pushHud(force: boolean): void {
     const now = performance.now();
-    if (!force && now - this.lastHudPushTime < 85) return;
+    const minHudMs = this.isMobile ? 140 : 85;
+    if (!force && now - this.lastHudPushTime < minHudMs) return;
     this.lastHudPushTime = now;
 
     const toast = this.pendingToast;
@@ -5444,7 +5504,7 @@ export class CampusRunnerEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? 1.25 : 2;
+    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? this.mobilePixelRatioCap : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
   }
 
@@ -5531,7 +5591,7 @@ export class CampusRunnerEngine {
     this.harmattanStreaks.geometry.dispose();
     this.harmattanStreakMat.dispose();
     this.textures.dispose();
-    this.envRenderTarget.dispose();
+    this.envRenderTarget?.dispose();
     this.renderer.dispose();
     if (canvas.parentElement === this.container) {
       this.container.removeChild(canvas);
