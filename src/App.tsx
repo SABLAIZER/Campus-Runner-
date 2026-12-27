@@ -268,6 +268,24 @@ function CampusRunnerApp() {
   const [raceLiveMap, setRaceLiveMap] = useState<
     Record<string, { score: number; distance: number; hearts: number; alive: boolean }>
   >({});
+  const raceLiveBufferRef = useRef<
+    Record<string, { score: number; distance: number; hearts: number; alive: boolean }>
+  >({});
+  const raceLiveFlushTimeRef = useRef(0);
+  const closeRaceRef = useRef<{ name: string; gapMeters: number } | null>(null);
+
+  const flushRaceLiveEntry = (
+    id: string,
+    entry: { score: number; distance: number; hearts: number; alive: boolean },
+    force = false,
+  ) => {
+    raceLiveBufferRef.current[id] = entry;
+    const now = performance.now();
+    if (force || now - raceLiveFlushTimeRef.current >= 180) {
+      raceLiveFlushTimeRef.current = now;
+      setRaceLiveMap({ ...raceLiveBufferRef.current });
+    }
+  };
 
   // AI Quick Run Practice Race refs
   const isAiRaceRef = useRef(false);
@@ -443,6 +461,7 @@ function CampusRunnerApp() {
           engineRef.current?.setSkinPreviewOpen(false);
           engineRef.current?.goHome();
           engineRef.current?.prepareRaceGrid(opponents);
+          raceLiveBufferRef.current = {};
           setRaceLiveMap({});
         } else if (room.status === 'racing' && prevStatus !== 'racing') {
           setRaceOpen(false);
@@ -451,15 +470,12 @@ function CampusRunnerApp() {
               client.sendRunnerState(state);
               const selfId = racePlayerIdRef.current ?? client.playerId;
               if (selfId) {
-                setRaceLiveMap((prev) => ({
-                  ...prev,
-                  [selfId]: {
-                    score: state.score,
-                    distance: state.distance,
-                    hearts: state.hearts,
-                    alive: state.alive,
-                  },
-                }));
+                flushRaceLiveEntry(selfId, {
+                  score: state.score,
+                  distance: state.distance,
+                  hearts: state.hearts,
+                  alive: state.alive,
+                });
               }
             },
             onEliminated: (score, coins, distance) => {
@@ -487,20 +503,18 @@ function CampusRunnerApp() {
           engineRef.current?.endRace();
           engineRef.current?.goHome();
           setRaceOpen(true);
+          raceLiveBufferRef.current = {};
           setRaceLiveMap({});
         }
       },
       onRunnerUpdate: (runner) => {
         engineRef.current?.updateRemoteRunner(runner);
-        setRaceLiveMap((prev) => ({
-          ...prev,
-          [runner.id]: {
-            score: runner.score,
-            distance: runner.distance,
-            hearts: runner.hearts,
-            alive: runner.alive,
-          },
-        }));
+        flushRaceLiveEntry(runner.id, {
+          score: runner.score,
+          distance: runner.distance,
+          hearts: runner.hearts,
+          alive: runner.alive,
+        });
       },
       onPublicRooms: (rooms) => {
         setPublicRooms(rooms);
@@ -770,6 +784,8 @@ function CampusRunnerApp() {
       raceRoomRef.current = null;
       prevRaceStatusRef.current = null;
       setRaceRoom(null);
+      raceLiveBufferRef.current = {};
+      closeRaceRef.current = null;
       setRaceLiveMap({});
     }
     setSettingsOpen(false);
@@ -903,6 +919,8 @@ function CampusRunnerApp() {
     setRaceOpen(false);
     setSettingsOpen(false);
     setSkinsOpen(false);
+    raceLiveBufferRef.current = {};
+    closeRaceRef.current = null;
     setRaceLiveMap({});
 
     const countdownSnap = buildAiRaceRoomSnapshot(
@@ -959,15 +977,12 @@ function CampusRunnerApp() {
               distance: state.distance,
               eliminatedAt: aiPlayerStatsRef.current.eliminatedAt,
             };
-            setRaceLiveMap((prev) => ({
-              ...prev,
-              [myId]: {
-                score: state.score,
-                distance: state.distance,
-                hearts: state.hearts,
-                alive: state.alive,
-              },
-            }));
+            raceLiveBufferRef.current[myId] = {
+              score: state.score,
+              distance: state.distance,
+              hearts: state.hearts,
+              alive: state.alive,
+            };
           },
           onEliminated: (score, coins, distance) => {
             aiPlayerStatsRef.current = {
@@ -1013,6 +1028,7 @@ function CampusRunnerApp() {
           elapsedSec,
           difficulty,
           targetDistance,
+          engineRef.current?.getCurrentSpeed(),
         );
 
         const nextLive: Record<string, { score: number; distance: number; hearts: number; alive: boolean }> = {
@@ -1078,13 +1094,25 @@ function CampusRunnerApp() {
             }
           }
         }
-        setRaceLiveMap(nextLive);
+        raceLiveBufferRef.current = nextLive;
+        const flushNow = performance.now();
+        if (flushNow - raceLiveFlushTimeRef.current >= 180) {
+          raceLiveFlushTimeRef.current = flushNow;
+          setRaceLiveMap(nextLive);
+        }
 
-        // Close-race proximity badge!
-        if (aiPlayerStatsRef.current.alive && nearestBot && Math.abs(nearestBot.gap) <= 35) {
-          setCloseRaceInfo({ name: nearestBot.name, gapMeters: Math.round(nearestBot.gap) });
-        } else {
-          setCloseRaceInfo(null);
+        // Close-race proximity badge! (only update React state when value changes)
+        const nextClose =
+          aiPlayerStatsRef.current.alive && nearestBot && Math.abs(nearestBot.gap) <= 35
+            ? { name: nearestBot.name, gapMeters: Math.round(nearestBot.gap) }
+            : null;
+        const prevClose = closeRaceRef.current;
+        if (
+          (nextClose?.name ?? '') !== (prevClose?.name ?? '') ||
+          (nextClose?.gapMeters ?? 9999) !== (prevClose?.gapMeters ?? 9999)
+        ) {
+          closeRaceRef.current = nextClose;
+          setCloseRaceInfo(nextClose);
         }
 
         // Leader overtake chatter!
@@ -1203,6 +1231,8 @@ function CampusRunnerApp() {
     raceRoomRef.current = null;
     prevRaceStatusRef.current = null;
     setRaceRoom(null);
+    raceLiveBufferRef.current = {};
+    closeRaceRef.current = null;
     setRaceLiveMap({});
     setRaceOpen(false);
     engineRef.current?.endRace();
@@ -1391,6 +1421,8 @@ function CampusRunnerApp() {
       raceRoomRef.current = null;
       prevRaceStatusRef.current = null;
       setRaceRoom(null);
+      raceLiveBufferRef.current = {};
+      closeRaceRef.current = null;
       setRaceLiveMap({});
     }
     openSkins(false);
@@ -1411,6 +1443,8 @@ function CampusRunnerApp() {
       raceRoomRef.current = null;
       prevRaceStatusRef.current = null;
       setRaceRoom(null);
+      raceLiveBufferRef.current = {};
+      closeRaceRef.current = null;
       setRaceLiveMap({});
     }
     openSkins(false);

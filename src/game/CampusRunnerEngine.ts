@@ -259,6 +259,7 @@ interface RemoteRunnerEntity {
   lastHitSeq: number;
   runCycle: number;
   baseOpacityMaterials: { mat: THREE.Material; baseOpacity: number; baseTransparent: boolean }[];
+  lastGhostFactor: number;
 }
 
 function createRunnerNameTag(name: string, accentHex = '#38bdf8'): {
@@ -321,14 +322,14 @@ function createRunnerNameTag(name: string, accentHex = '#38bdf8'): {
 const LANE_X = [-2.6, 0, 2.6] as const;
 const CHUNK_LEN = 24;
 const CHUNK_COUNT = 7;
-const START_SPEED = 10.2;
-const WARMUP_SECONDS = 5.0;
-const RAMP_SECONDS = 11.0;
-const BASE_SPEED = 15.2;
-const SPEED_STEP = 3.4;
-const MAX_SPEED = 39;
+const START_SPEED = 16.0;
+const WARMUP_SECONDS = 2.0;
+const RAMP_SECONDS = 5.0;
+const BASE_SPEED = 20.5;
+const SPEED_STEP = 3.8;
+const MAX_SPEED = 45;
 const TIME_FREEZE_FACTOR = 0.52;
-const LEVEL_INTERVAL_SECONDS = 26;
+const LEVEL_INTERVAL_SECONDS = 22;
 const GRAVITY = -36;
 const JUMP_VELOCITY = 13.8;
 const SLIDE_DURATION = 0.68;
@@ -808,7 +809,7 @@ export class CampusRunnerEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? 1.5 : 2;
+    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? 1.25 : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -1810,6 +1811,10 @@ export class CampusRunnerEngine {
     this.pushHud(true);
   }
 
+  public getCurrentSpeed(): number {
+    return this.currentSpeed;
+  }
+
   public updateRemoteRunner(update: RemoteRunnerUpdate): void {
     const remote = this.remoteRunners.get(update.id);
     if (!remote) return;
@@ -1939,6 +1944,7 @@ export class CampusRunnerEngine {
         lastHitSeq: 0,
         runCycle: Math.random() * Math.PI * 2,
         baseOpacityMaterials,
+        lastGhostFactor: -1,
       });
     });
   }
@@ -3337,7 +3343,7 @@ export class CampusRunnerEngine {
       (isSpeedBoost ? (isSpeedSlowed ? SPEED_BOOST_SLOWED_EXTRA : SPEED_BOOST_EXTRA) : 0) +
       (isHoverboard ? 3.2 : 0) +
       (this.activeEvent?.kind === 'exam_rush' ? 2.4 : 0);
-    const rawSpeed = Math.min(48, this.currentSpeed + speedExtra);
+    const rawSpeed = Math.min(54, this.currentSpeed + speedExtra);
     const effectiveSpeed = isFreeze ? rawSpeed * TIME_FREEZE_FACTOR : rawSpeed;
 
     if (this.doubleScoreBoostTimer > 0) {
@@ -3359,7 +3365,7 @@ export class CampusRunnerEngine {
     // Player horizontal lane damping + lean
     const desiredX = LANE_X[this.targetLane];
     const prevX = this.playerX;
-    this.playerX = THREE.MathUtils.damp(this.playerX, desiredX, 15, dt);
+    this.playerX = THREE.MathUtils.damp(this.playerX, desiredX, 18, dt);
     const vx = (this.playerX - prevX) / dt;
     this.player.root.position.x = this.playerX;
     this.player.root.rotation.z = THREE.MathUtils.clamp(-vx * 0.035, -0.28, 0.28);
@@ -3937,10 +3943,18 @@ export class CampusRunnerEngine {
         const dx = remote.currentX - this.playerX;
         const dz = remote.currentZ;
         const distSq = dx * dx + dz * dz;
-        const ghostFactor = distSq < 2.2 * 2.2 ? 0.48 : 0.88;
-        for (const item of remote.baseOpacityMaterials) {
-          item.mat.transparent = true;
-          item.mat.opacity = item.baseOpacity * ghostFactor;
+        const ghostFactor = distSq < 2.2 * 2.2 ? 0.48 : 1.0;
+        if (ghostFactor !== remote.lastGhostFactor) {
+          remote.lastGhostFactor = ghostFactor;
+          for (const item of remote.baseOpacityMaterials) {
+            if (ghostFactor >= 1.0) {
+              item.mat.transparent = item.baseTransparent;
+              item.mat.opacity = item.baseOpacity;
+            } else {
+              item.mat.transparent = true;
+              item.mat.opacity = item.baseOpacity * ghostFactor;
+            }
+          }
         }
       }
 
@@ -4052,7 +4066,7 @@ export class CampusRunnerEngine {
       this.nextSpawnZ += moveZ;
       while (this.nextSpawnZ > -105) {
         this.spawnWave(this.nextSpawnZ);
-        const waveSpacing = Math.max(13.8, 17.6 - (this.speedLevel - 1) * 0.55);
+        const waveSpacing = Math.max(15.2, 19.6 - (this.speedLevel - 1) * 0.55);
         this.nextSpawnZ -= waveSpacing + this.trackRng() * 3.8;
       }
     }
@@ -5430,7 +5444,7 @@ export class CampusRunnerEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? 1.5 : 2;
+    const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? 1.25 : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
   }
 

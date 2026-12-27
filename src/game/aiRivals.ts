@@ -2,14 +2,14 @@ import type { RacePowerUpKind, RaceRoomSnapshot } from './raceTypes';
 import type { SkinId } from './skins';
 
 const AI_ROSTER: { name: string; skin: SkinId; pace: number; skill: number }[] = [
-  { name: 'Ama AI', skin: 'ama', pace: 1.03, skill: 0.72 },
-  { name: 'Kwame AI', skin: 'kwame', pace: 0.99, skill: 0.65 },
-  { name: 'Efua AI', skin: 'efua', pace: 1.06, skill: 0.78 },
-  { name: 'Kofi AI', skin: 'kofi', pace: 0.97, skill: 0.6 },
-  { name: 'Yaw AI', skin: 'kente_grad', pace: 1.04, skill: 0.74 },
-  { name: 'Akosua AI', skin: 'lab_coat', pace: 1.01, skill: 0.68 },
-  { name: 'Kojo AI', skin: 'engineering', pace: 0.98, skill: 0.64 },
-  { name: 'Abena AI', skin: 'sports_kit', pace: 1.05, skill: 0.76 },
+  { name: 'Ama AI', skin: 'ama', pace: 1.0, skill: 0.72 },
+  { name: 'Kwame AI', skin: 'kwame', pace: 0.97, skill: 0.65 },
+  { name: 'Efua AI', skin: 'efua', pace: 1.02, skill: 0.78 },
+  { name: 'Kofi AI', skin: 'kofi', pace: 0.95, skill: 0.6 },
+  { name: 'Yaw AI', skin: 'kente_grad', pace: 1.01, skill: 0.74 },
+  { name: 'Akosua AI', skin: 'lab_coat', pace: 0.99, skill: 0.68 },
+  { name: 'Kojo AI', skin: 'engineering', pace: 0.96, skill: 0.64 },
+  { name: 'Abena AI', skin: 'sports_kit', pace: 1.01, skill: 0.76 },
 ];
 
 const POWER_UPS: Exclude<RacePowerUpKind, null>[] = [
@@ -91,7 +91,7 @@ export function createAiRivals(
     .sort(() => Math.random() - 0.5);
   const pool = shuffled.length >= clamped ? shuffled : [...AI_ROSTER];
 
-  const paceMult = difficulty === 'chill' ? 0.91 : difficulty === 'chaos' ? 1.09 : 1.0;
+  const paceMult = difficulty === 'chill' ? 0.9 : difficulty === 'chaos' ? 1.04 : 0.97;
   const skillBoost = difficulty === 'chill' ? -0.18 : difficulty === 'chaos' ? 0.22 : 0;
 
   return pool.slice(0, clamped).map((entry, idx) => {
@@ -125,6 +125,17 @@ export function createAiRivals(
   });
 }
 
+function getExpectedTrackSpeed(elapsedSec: number): number {
+  if (elapsedSec <= 2.0) return 16.0;
+  if (elapsedSec < 7.0) {
+    const t = (elapsedSec - 2.0) / 5.0;
+    const eased = t * t * (3 - 2 * t);
+    return 16.0 + (20.5 - 16.0) * eased;
+  }
+  const lvl = 1 + Math.floor(elapsedSec / 22);
+  return Math.min(45, 20.5 + (lvl - 1) * 3.8);
+}
+
 export function stepAiRivals(
   rivals: AiRivalState[],
   dt: number,
@@ -132,18 +143,22 @@ export function stepAiRivals(
   elapsedSec: number,
   difficulty: AiDifficulty = 'pro',
   sprintTargetDistance: number | null = null,
+  playerTrackSpeed?: number,
 ): void {
-  const baseSpeed = Math.min(44, 15.5 + elapsedSec * 0.24);
+  const baseSpeed =
+    playerTrackSpeed !== undefined && playerTrackSpeed > 0
+      ? playerTrackSpeed
+      : getExpectedTrackSpeed(elapsedSec);
 
   for (const bot of rivals) {
     if (!bot.alive) continue;
 
-    // Gentle rubber-banding keeps the pack tight and exciting like a real multiplayer race
+    // Gentle rubber-banding keeps the pack tight and fair against the player's actual speed
     const gap = bot.distance - playerDistance;
-    const rubberMin = difficulty === 'chill' ? 0.78 : difficulty === 'chaos' ? 0.92 : 0.84;
-    const rubberMax = difficulty === 'chill' ? 1.08 : difficulty === 'chaos' ? 1.24 : 1.16;
+    const rubberMin = difficulty === 'chill' ? 0.8 : difficulty === 'chaos' ? 0.92 : 0.86;
+    const rubberMax = difficulty === 'chill' ? 1.02 : difficulty === 'chaos' ? 1.14 : 1.08;
     const rubberBand = Math.max(rubberMin, Math.min(rubberMax, 1 - gap * 0.008));
-    const powerBoost = bot.powerUp === 'speed' ? 1.18 : bot.powerUp === 'hoverboard' ? 1.07 : 1;
+    const powerBoost = bot.powerUp === 'speed' ? 1.12 : bot.powerUp === 'hoverboard' ? 1.05 : 1;
     const speed = baseSpeed * bot.pace * rubberBand * powerBoost;
 
     bot.distance += speed * dt;
