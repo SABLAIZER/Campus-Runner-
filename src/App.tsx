@@ -56,6 +56,7 @@ import { RaceLobbyModal } from './components/RaceLobbyModal';
 import { ScoreCardModal } from './components/ScoreCardModal';
 import { TrophyRoomModal } from './components/TrophyRoomModal';
 import { auth } from './firebase';
+import { recordSchoolBattlePoints } from './game/campusBattle';
 import {
   AudioSettings,
   MusicTrackId,
@@ -357,6 +358,7 @@ function CampusRunnerApp() {
       },
       onRunFinished: (summary) => {
         setLastRunSummary(summary);
+        recordSchoolBattlePoints(summary.score);
         const { state } = applyRunToDailyMissions({
           runCoins: summary.runCoins,
           score: summary.score,

@@ -150,6 +150,66 @@ export function createPlayerRig(
       pack: 0x450a0a,
       packTrim: 0xfacc15,
     },
+    atu_tech: {
+      torso: 0x172554,
+      trim: 0xf59e0b,
+      sleeve: 0x1e3a8a,
+      pants: 0x0f172a,
+      shoe: 0xf59e0b,
+      sole: 0x172554,
+      pack: 0x1e293b,
+      packTrim: 0xf59e0b,
+    },
+    ug_legon: {
+      torso: 0x1e3a8a,
+      trim: 0xfacc15,
+      sleeve: 0x1d4ed8,
+      pants: 0x111827,
+      shoe: 0xf8fafc,
+      sole: 0xfacc15,
+      pack: 0x172554,
+      packTrim: 0xfacc15,
+    },
+    knust_tek: {
+      torso: 0x14532d,
+      trim: 0xfacc15,
+      sleeve: 0x166534,
+      pants: 0x18181b,
+      shoe: 0x15803d,
+      sole: 0xfacc15,
+      pack: 0x052e16,
+      packTrim: 0xfacc15,
+    },
+    ucc_coastal: {
+      torso: 0x9a3412,
+      trim: 0xfef08a,
+      sleeve: 0xc2410c,
+      pants: 0x1c1917,
+      shoe: 0xfef3c7,
+      sole: 0x9a3412,
+      pack: 0x7c2d12,
+      packTrim: 0xfde047,
+    },
+    ashesi_honor: {
+      torso: 0x7f1d1d,
+      trim: 0xfde68a,
+      sleeve: 0x991b1b,
+      pants: 0x1c1917,
+      shoe: 0xfde68a,
+      sole: 0x7f1d1d,
+      pack: 0x450a0a,
+      packTrim: 0xfde68a,
+    },
+    upsa_exec: {
+      torso: 0x0f172a,
+      trim: 0x38bdf8,
+      sleeve: 0x1e293b,
+      pants: 0x020617,
+      shoe: 0x38bdf8,
+      sole: 0x0f172a,
+      pack: 0x0c4a6e,
+      packTrim: 0x38bdf8,
+    },
     ama: {
       torso: 0xf59e0b,
       trim: 0xfef3c7,
@@ -1978,6 +2038,115 @@ export function createLowBarrierObstacle(textures: TextureBundle): THREE.Group {
 
   const shadow = createContactShadow(textures, 2.5, 0.8);
   group.add(shadow);
+  return group;
+}
+
+export function createOkadaObstacle(textures: TextureBundle): THREE.Group {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.32, metalness: 0.55 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55, metalness: 0.3 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.88 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.85 });
+  const headlightMat = new THREE.MeshStandardMaterial({
+    color: 0xfef9c3,
+    emissive: 0xfacc15,
+    emissiveIntensity: 2.2,
+  });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.28, metalness: 0.35 });
+  const vestMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.55 });
+
+  // Two spinning wheels
+  const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.2, 14);
+  const wheels: THREE.Object3D[] = [];
+  for (const wz of [-0.68, 0.68]) {
+    const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(0, 0.38, wz);
+    group.add(wheel);
+    wheels.push(wheel);
+  }
+
+  // Chassis & fuel tank
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 1.55), bodyMat);
+  frame.position.set(0, 0.68, 0);
+  group.add(frame);
+
+  // Handlebars facing oncoming (+Z)
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.86, 8), chromeMat);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.set(0, 1.16, 0.45);
+  group.add(bar);
+
+  // Bright oncoming headlight facing player (+Z)
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), headlightMat);
+  lamp.position.set(0, 0.98, 0.78);
+  group.add(lamp);
+
+  // Okada rider (hi-vis vest + yellow helmet)
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.68, 0.42), vestMat);
+  torso.position.set(0, 1.24, -0.08);
+  group.add(torso);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), helmetMat);
+  helmet.position.set(0, 1.8, -0.04);
+  group.add(helmet);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.16), darkMat);
+  visor.position.set(0, 1.79, 0.14);
+  group.add(visor);
+
+  const shadow = createContactShadow(textures, 1.4, 2.1);
+  group.add(shadow);
+  group.userData.wheels = wheels;
+  group.userData.headlightMat = headlightMat;
+  return group;
+}
+
+export function createJumpPadMesh(): THREE.Group {
+  const group = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.45,
+    metalness: 0.5,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.12, 2.6), baseMat);
+  pad.position.set(0, 0.06, 0);
+  group.add(pad);
+
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.06, 2.74), glowMat);
+  rim.position.set(0, 0.03, 0);
+  group.add(rim);
+
+  for (const dz of [0.65, 0, -0.65]) {
+    const chev = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.65, 3), arrowMat);
+    chev.rotation.x = -Math.PI / 2;
+    chev.scale.set(1.2, 0.25, 0.85);
+    chev.position.set(0, 0.16, dz);
+    group.add(chev);
+  }
+  return group;
+}
+
+export function createCoinFeverArch(): THREE.Group {
+  const group = new THREE.Group();
+  const pillarMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.55,
+    metalness: 0.6,
+    roughness: 0.28,
+  });
+  const bannerMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+
+  for (const sx of [-4.25, 4.25]) {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 4.8, 10), pillarMat);
+    pillar.position.set(sx, 2.4, 0);
+    group.add(pillar);
+  }
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.55, 0.45), bannerMat);
+  topBar.position.set(0, 4.75, 0);
+  group.add(topBar);
   return group;
 }
 

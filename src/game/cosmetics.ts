@@ -1,5 +1,17 @@
-export type HoverboardStyleId = 'classic_gold' | 'neon_cyan' | 'crimson_boss' | 'ghana_prism';
-export type TrailStyleId = 'none' | 'gold_sparks' | 'emerald_rush' | 'boss_fire';
+export type HoverboardStyleId =
+  | 'classic_gold'
+  | 'neon_cyan'
+  | 'crimson_boss'
+  | 'ghana_prism'
+  | 'accra_sunset'
+  | 'emerald_tek';
+export type TrailStyleId =
+  | 'none'
+  | 'gold_sparks'
+  | 'emerald_rush'
+  | 'boss_fire'
+  | 'electric_cyan'
+  | 'sunset_pulse';
 export type PreRunBoostId = 'head_start' | 'bonus_shield' | 'double_score';
 
 export interface HoverboardStyleDef {
@@ -90,6 +102,32 @@ export const HOVERBOARD_STYLES: HoverboardStyleDef[] = [
     swatchPrimary: '#450a0a',
     swatchSecondary: '#fb7185',
   },
+  {
+    id: 'accra_sunset',
+    name: 'Accra Sunset',
+    subtitle: 'Orange glow & golden rails',
+    cost: 420,
+    deckHex: 0x7c2d12,
+    stripeHex: 0xfb923c,
+    stripeEmissiveHex: 0xea580c,
+    glowHex: 0xfde047,
+    finHex: 0xf59e0b,
+    swatchPrimary: '#7c2d12',
+    swatchSecondary: '#fb923c',
+  },
+  {
+    id: 'emerald_tek',
+    name: 'Tech Matrix',
+    subtitle: 'Forest deck & lime plasma',
+    cost: 680,
+    deckHex: 0x052e16,
+    stripeHex: 0x4ade80,
+    stripeEmissiveHex: 0x16a34a,
+    glowHex: 0xa3e635,
+    finHex: 0x22c55e,
+    swatchPrimary: '#052e16',
+    swatchSecondary: '#4ade80',
+  },
 ];
 
 export const TRAIL_STYLES: TrailStyleDef[] = [
@@ -129,6 +167,24 @@ export const TRAIL_STYLES: TrailStyleDef[] = [
     particleColor: 'red',
     swatchPrimary: '#e11d48',
     swatchSecondary: '#fb923c',
+  },
+  {
+    id: 'electric_cyan',
+    name: 'Electric Cyan',
+    subtitle: 'Cool neon streaks on every lane',
+    cost: 290,
+    particleColor: 'blue',
+    swatchPrimary: '#0284c7',
+    swatchSecondary: '#67e8f9',
+  },
+  {
+    id: 'sunset_pulse',
+    name: 'Sunset Pulse',
+    subtitle: 'Warm crimson & amber sparks',
+    cost: 460,
+    particleColor: 'red',
+    swatchPrimary: '#c2410c',
+    swatchSecondary: '#fde047',
   },
 ];
 

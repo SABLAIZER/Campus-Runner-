@@ -49,6 +49,13 @@ const AVOID_ITEMS: GuideItem[] = [
     tone: 'rose',
   },
   {
+    title: 'Okada Riders',
+    tag: 'FAST LANE',
+    desc: 'Red-and-black motorbike riders speed toward you down a single lane with glowing headlights. Dodge left or right early!',
+    icon: Zap,
+    tone: 'rose',
+  },
+  {
     title: 'Overhead Barriers & Gates',
     tag: 'SLIDE DOWN',
     desc: 'High campus bars block standing runners. Swipe down (or press Down / S) to slide cleanly underneath.',
@@ -135,6 +142,20 @@ const GRAB_ITEMS: GuideItem[] = [
     icon: Swords,
     tone: 'cyan',
   },
+  {
+    title: 'Boost Jump Pads',
+    tag: 'LAUNCH +40',
+    desc: 'Glowing chevron ramp tiles on the asphalt launch you smoothly into the air over hazards and straight through bonus coin arcs!',
+    icon: ChevronUp,
+    tone: 'cyan',
+  },
+  {
+    title: 'Coin Fever Alleys',
+    tag: 'MEGA COINS',
+    desc: 'Golden campus banners mark bonus lanes packed with dense rows of coins across all three lanes. Weave across to cash in!',
+    icon: Coins,
+    tone: 'amber',
+  },
 ];
 
 const CONTROL_ITEMS: GuideItem[] = [
@@ -203,6 +224,20 @@ const MODE_ITEMS: GuideItem[] = [
     desc: 'Challenge friends online or race AI bots on Chill, Pro, or Chaos difficulty. Choose Endless survival or a Finish-Line Sprint arch (1200m or 2200m).',
     icon: Flag,
     tone: 'cyan',
+  },
+  {
+    title: 'Dynamic Weather Bonuses',
+    tag: '1.25× REWARDS',
+    desc: 'Rain makes steering feel slicker while boosting coin values by 1.25×. Harmattan winds give golden haze and 1.25× score bonuses!',
+    icon: Sparkles,
+    tone: 'sky',
+  },
+  {
+    title: 'Your Best Ghost & Campus Battle',
+    tag: 'PB GHOST',
+    desc: 'In solo runs, a translucent cyan ghost replays your Personal Best run! Pick your Ghana university inside Ranks → Schools Battle so every run counts.',
+    icon: Flag,
+    tone: 'emerald',
   },
 ];
 

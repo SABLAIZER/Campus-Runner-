@@ -47,12 +47,12 @@ export function AudioSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/82 p-5"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/82 safe-modal-pad"
       role="dialog"
       aria-modal="true"
       aria-labelledby="audio-modal-title"
     >
-      <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-[#0f141b] p-6 sm:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.75)] max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-[#0f141b] p-5 sm:p-6 shadow-[0_24px_64px_rgba(0,0,0,0.75)] max-h-[88dvh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
           <div>
@@ -76,6 +76,42 @@ export function AudioSettingsModal({
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
+
+        {/* Quick Pause Actions right at the top for instant mobile access */}
+        {mode === 'pause' && (
+          <div className="mt-4 flex flex-col gap-2 pb-4 border-b border-white/10">
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Play className="h-4 w-4 fill-slate-950" aria-hidden="true" />
+              Resume Run
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              {onRestart && (
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 py-2.5 text-xs font-extrabold text-amber-200 hover:bg-amber-500/25 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Quick Restart
+                </button>
+              )}
+              {onHome && (
+                <button
+                  type="button"
+                  onClick={onHome}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-2.5 text-xs font-bold text-white hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Home className="h-3.5 w-3.5" aria-hidden="true" />
+                  Home
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Song Picker */}
         <div className="mt-5">
@@ -320,40 +356,7 @@ export function AudioSettingsModal({
         </div>
 
         {/* Actions */}
-        {mode === 'pause' ? (
-          <div className="mt-6 flex flex-col gap-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 font-display text-sm font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
-            >
-              <Play className="h-4 w-4 fill-slate-950" aria-hidden="true" />
-              Resume
-            </button>
-            <div className="grid grid-cols-2 gap-2.5">
-              {onRestart && (
-                <button
-                  type="button"
-                  onClick={onRestart}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Restart
-                </button>
-              )}
-              {onHome && (
-                <button
-                  type="button"
-                  onClick={onHome}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Home className="h-3.5 w-3.5" aria-hidden="true" />
-                  Home
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
+        {mode === 'settings' && (
           <button
             type="button"
             onClick={onClose}

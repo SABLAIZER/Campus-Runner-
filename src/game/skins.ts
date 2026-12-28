@@ -8,7 +8,13 @@ export type SkinId =
   | 'kwame'
   | 'efua'
   | 'kofi'
-  | 'boss_hunter';
+  | 'boss_hunter'
+  | 'atu_tech'
+  | 'ug_legon'
+  | 'knust_tek'
+  | 'ucc_coastal'
+  | 'ashesi_honor'
+  | 'upsa_exec';
 
 export type SkinCategory = 'character' | 'outfit';
 export type SkinRarity = 'Starter' | 'Rare' | 'Epic' | 'Legendary';
@@ -157,6 +163,86 @@ export const CHARACTER_SKINS: CharacterSkin[] = [
     swatchPrimary: '#991b1b',
     swatchSecondary: '#facc15',
   },
+  // ---- Ghana University Outfits ----
+  {
+    id: 'atu_tech',
+    category: 'outfit',
+    rarity: 'Rare',
+    name: 'ATU Tech Hoodie',
+    subtitle: 'Accra Technical · Navy & amber',
+    perkLabel: '+20% score',
+    scoreMultiplier: 1.2,
+    badge: 'ATU',
+    cost: 650,
+    swatchPrimary: '#172554',
+    swatchSecondary: '#f59e0b',
+  },
+  {
+    id: 'ug_legon',
+    category: 'outfit',
+    rarity: 'Rare',
+    name: 'Legon Royal Fit',
+    subtitle: 'Univ. of Ghana · Blue & gold',
+    perkLabel: '+20% score',
+    scoreMultiplier: 1.2,
+    badge: 'UG',
+    cost: 650,
+    swatchPrimary: '#1e3a8a',
+    swatchSecondary: '#facc15',
+  },
+  {
+    id: 'knust_tek',
+    category: 'outfit',
+    rarity: 'Epic',
+    name: 'KNUST Tek Kit',
+    subtitle: 'Tech Campus · Forest green & gold',
+    perkLabel: '+22% score',
+    scoreMultiplier: 1.22,
+    badge: 'KNUST',
+    cost: 750,
+    swatchPrimary: '#14532d',
+    swatchSecondary: '#facc15',
+  },
+  {
+    id: 'ucc_coastal',
+    category: 'outfit',
+    rarity: 'Epic',
+    name: 'UCC Coastal Kit',
+    subtitle: 'Cape Coast · Terracotta & cream',
+    perkLabel: '+22% score',
+    scoreMultiplier: 1.22,
+    badge: 'UCC',
+    cost: 750,
+    swatchPrimary: '#9a3412',
+    swatchSecondary: '#fef08a',
+  },
+  {
+    id: 'ashesi_honor',
+    category: 'outfit',
+    rarity: 'Epic',
+    name: 'Ashesi Honor Fit',
+    subtitle: 'Berekuso · Crimson & sandstone',
+    perkLabel: '+28% score',
+    scoreMultiplier: 1.28,
+    badge: 'Ashesi',
+    cost: 1100,
+    swatchPrimary: '#7f1d1d',
+    swatchSecondary: '#fde68a',
+  },
+  {
+    id: 'upsa_exec',
+    category: 'outfit',
+    rarity: 'Legendary',
+    name: 'UPSA Exec Jacket',
+    subtitle: 'Madina · Midnight & electric cyan',
+    perkLabel: '+30% score · +Gift luck',
+    scoreMultiplier: 1.3,
+    bonusGiftChance: 0.06,
+    badge: 'UPSA',
+    cost: 1300,
+    swatchPrimary: '#0f172a',
+    swatchSecondary: '#38bdf8',
+  },
 ];
 
 export type CharacterId = 'default' | 'ama' | 'kwame' | 'efua' | 'kofi';
@@ -177,19 +263,42 @@ export function isOutfitId(id: string): id is Exclude<OutfitId, 'none'> {
     id === 'sports_kit' ||
     id === 'engineering' ||
     id === 'kente_grad' ||
-    id === 'boss_hunter'
+    id === 'boss_hunter' ||
+    id === 'atu_tech' ||
+    id === 'ug_legon' ||
+    id === 'knust_tek' ||
+    id === 'ucc_coastal' ||
+    id === 'ashesi_honor' ||
+    id === 'upsa_exec'
   );
 }
 
 export function isCampusOutfitId(
   id: string,
-): id is 'lab_coat' | 'sports_kit' | 'engineering' | 'kente_grad' | 'boss_hunter' {
+): id is
+  | 'lab_coat'
+  | 'sports_kit'
+  | 'engineering'
+  | 'kente_grad'
+  | 'boss_hunter'
+  | 'atu_tech'
+  | 'ug_legon'
+  | 'knust_tek'
+  | 'ucc_coastal'
+  | 'ashesi_honor'
+  | 'upsa_exec' {
   return (
     id === 'lab_coat' ||
     id === 'sports_kit' ||
     id === 'engineering' ||
     id === 'kente_grad' ||
-    id === 'boss_hunter'
+    id === 'boss_hunter' ||
+    id === 'atu_tech' ||
+    id === 'ug_legon' ||
+    id === 'knust_tek' ||
+    id === 'ucc_coastal' ||
+    id === 'ashesi_honor' ||
+    id === 'upsa_exec'
   );
 }
 
