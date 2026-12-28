@@ -70,13 +70,6 @@ const AVOID_ITEMS: GuideItem[] = [
     tone: 'rose',
   },
   {
-    title: 'Sweeping Red Laser (Boss)',
-    tag: 'JUMP OR MOVE',
-    desc: 'During the Lecturer Face-Off, a warning beam charges up before sweeping across the road. Jump over or dodge fast.',
-    icon: Swords,
-    tone: 'rose',
-  },
-  {
     title: 'Paper Storm Barrage (Boss)',
     tag: 'FIND SAFE LANE',
     desc: 'Multiple exam papers fly down at once during Boss Face-Off. Spot the open lane and dash through.',
@@ -155,7 +148,7 @@ const CONTROL_ITEMS: GuideItem[] = [
   {
     title: 'Swipe Up or Tap',
     tag: '↑ / W / SPACE',
-    desc: 'Jump over potholes and boss lasers. Jump buffering lets you tap right before landing for instant hops.',
+    desc: 'Jump over potholes and low barriers. Jump buffering lets you tap right before landing for instant hops.',
     icon: ChevronUp,
     tone: 'emerald',
   },

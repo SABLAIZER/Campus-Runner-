@@ -331,7 +331,7 @@ const MAX_SPEED = 45;
 const TIME_FREEZE_FACTOR = 0.52;
 const LEVEL_INTERVAL_SECONDS = 22;
 const GRAVITY = -36;
-const JUMP_VELOCITY = 13.8;
+const JUMP_VELOCITY = 10.6;
 const SLIDE_DURATION = 0.68;
 const BEST_SCORE_KEY = 'campus_runner_best_score_v1';
 const SPEED_BOOST_EXTRA = 12.0;
@@ -697,15 +697,6 @@ export class CampusRunnerEngine {
   private counterOrbTimer = 2.6;
   private counterPickups: { lane: number; z: number; mesh: THREE.Group }[] = [];
   private counterShots: { lane: number; z: number; mesh: THREE.Group }[] = [];
-  private bossLaser: {
-    phase: 'warn' | 'sweep';
-    timer: number;
-    sweepX: number;
-    dir: 1 | -1;
-    warnMesh: THREE.Mesh;
-    beamMesh: THREE.Mesh;
-    hit: boolean;
-  } | null = null;
   private flashCounter = 0;
   private pendingFlash: HudSnapshot['bossFlash'] = null;
   private jumpBufferTimer = 0;
@@ -813,7 +804,7 @@ export class CampusRunnerEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = this.isMobile ? 1.22 : 1.08;
+    this.renderer.toneMappingExposure = this.isMobile ? 1.28 : 1.08;
     const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? this.mobilePixelRatioCap : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
@@ -824,7 +815,7 @@ export class CampusRunnerEngine {
     this.scene = new THREE.Scene();
     this.bgColorRef = new THREE.Color(0xf0caa0);
     this.scene.background = this.bgColorRef;
-    this.fogRef = new THREE.Fog(0xf0caa0, this.isMobile ? 38 : 44, this.isMobile ? 118 : 134);
+    this.fogRef = new THREE.Fog(0xf0caa0, this.isMobile ? 34 : 44, this.isMobile ? 104 : 134);
     this.scene.fog = this.fogRef;
 
     const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
@@ -938,8 +929,8 @@ export class CampusRunnerEngine {
     skyDome.frustumCulled = false;
     this.scene.add(skyDome);
 
-    // Outdoor golden-hour environment map so coins, glass, Trotro paint & campus colors stay bright & vibrant
-    if (!this.isSoftwareGl) {
+    // Outdoor golden-hour environment map on desktop (skipped on mobile where a cheap AmbientLight keeps colors bright with zero cubemap lag)
+    if (!this.isMobile && !this.isSoftwareGl) {
       const envScene = new THREE.Scene();
       envScene.background = new THREE.Color(0x9bc4e2);
       const envSky = new THREE.Mesh(
@@ -1003,11 +994,16 @@ export class CampusRunnerEngine {
     // Dynamic tropical rain & Harmattan dust storm particle layers
     this.initWeatherSystems();
 
-    // Dynamic sunlight rig paired with cool sky hemisphere fill
-    this.hemiLight = new THREE.HemisphereLight(0xaad2f5, 0x8a5d3b, this.isMobile ? 1.32 : 1.05);
+    // Dynamic sunlight rig paired with cool sky hemisphere fill (+ lightweight AmbientLight on mobile for bright, lag-free colors)
+    if (this.isMobile) {
+      const mobileAmbient = new THREE.AmbientLight(0xfff7ed, 0.72);
+      this.scene.add(mobileAmbient);
+    }
+
+    this.hemiLight = new THREE.HemisphereLight(0xaad2f5, 0x8a5d3b, this.isMobile ? 1.45 : 1.05);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe4b3, this.isMobile ? 2.55 : 2.25);
+    this.sunLight = new THREE.DirectionalLight(0xffe4b3, this.isMobile ? 2.65 : 2.25);
     this.sunLight.position.set(18, 17, -14);
     this.sunLight.castShadow = !this.isSoftwareGl && !this.isMobile;
     const shadowSize = 2048;
@@ -1024,13 +1020,15 @@ export class CampusRunnerEngine {
     this.sunLight.shadow.normalBias = 0.028;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xffcf86, this.isMobile ? 1.0 : 0.85);
+    this.rimLight = new THREE.DirectionalLight(0xffcf86, this.isMobile ? 0.95 : 0.85);
     this.rimLight.position.set(-14, 10, -22);
     this.scene.add(this.rimLight);
 
-    const frontFill = new THREE.DirectionalLight(0xdbeafe, this.isMobile ? 0.72 : 0.58);
-    frontFill.position.set(-6, 9, 14);
-    this.scene.add(frontFill);
+    if (!this.isMobile) {
+      const frontFill = new THREE.DirectionalLight(0xdbeafe, 0.58);
+      frontFill.position.set(-6, 9, 14);
+      this.scene.add(frontFill);
+    }
 
     // Procedural Textures (cap anisotropy on mobile for faster fill rate)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -2092,15 +2090,6 @@ export class CampusRunnerEngine {
       disposeObject3D(s.mesh);
     }
     this.counterShots = [];
-    if (this.bossLaser) {
-      this.scene.remove(this.bossLaser.warnMesh);
-      this.bossLaser.warnMesh.geometry.dispose();
-      (this.bossLaser.warnMesh.material as THREE.Material).dispose();
-      this.scene.remove(this.bossLaser.beamMesh);
-      this.bossLaser.beamMesh.geometry.dispose();
-      (this.bossLaser.beamMesh.material as THREE.Material).dispose();
-      this.bossLaser = null;
-    }
     if (this.finishArch) {
       this.scene.remove(this.finishArch);
       disposeObject3D(this.finishArch);
@@ -2581,11 +2570,11 @@ export class CampusRunnerEngine {
 
   private spawnCoinArc(lane: number, centerZ: number): void {
     const offsets = [
-      [-2.2, 1.1],
-      [-1.1, 1.85],
-      [0, 2.25],
-      [1.1, 1.85],
-      [2.2, 1.1],
+      [-2.2, 0.95],
+      [-1.1, 1.42],
+      [0, 1.68],
+      [1.1, 1.42],
+      [2.2, 0.95],
     ];
     for (const [dz, y] of offsets) {
       this.addCollectible('coin', lane, y, centerZ + dz);
@@ -3033,18 +3022,18 @@ export class CampusRunnerEngine {
     const dt = Math.min(0.05, Math.max(0.001, rawMs / 1000));
     this.lastTime = now;
 
-    // Auto-quality safety net on budget Android phones: step pixel ratio down to 0.8 if FPS stays low
-    if (this.isMobile && this.phase === 'playing' && !this.paused && this.mobilePixelRatioCap > 0.8) {
+    // Auto-quality safety net on budget Android phones: step pixel ratio down to 0.75 if FPS stays low
+    if (this.isMobile && this.phase === 'playing' && !this.paused && this.mobilePixelRatioCap > 0.75) {
       if (rawMs > 5 && rawMs < 200) {
         this.perfFrameSum += rawMs;
         this.perfFrameCount++;
-        if (this.perfFrameCount >= 70) {
+        if (this.perfFrameCount >= 50) {
           const avgMs = this.perfFrameSum / this.perfFrameCount;
           this.perfFrameSum = 0;
           this.perfFrameCount = 0;
-          if (avgMs > 29) {
-            this.mobilePixelRatioCap = 0.8;
-            this.renderer.setPixelRatio(0.8);
+          if (avgMs > 27.5) {
+            this.mobilePixelRatioCap = 0.75;
+            this.renderer.setPixelRatio(0.75);
           }
         }
       }
@@ -3632,76 +3621,49 @@ export class CampusRunnerEngine {
         this.counterPickups.push({ lane: orbLane, z: 4.0, mesh: orbMesh });
       }
 
-      // Cycle Boss Attack Patterns: Exam Paper -> Sweeping Laser -> Paper Storm
+      // Cycle Boss Attack Patterns: Exam Paper & Paper Storm (no laser)
       this.lecturerAttackTimer -= dt;
-      if (this.lecturerAttackTimer <= 0 && !this.bossLaser) {
+      if (this.lecturerAttackTimer <= 0) {
         this.bossAttackCycle += 1;
-        const patternRoll = this.bossAttackCycle % 3;
         const baseInterval = Math.max(1.55, 2.35 - (this.bossRound - 1) * 0.18 - (this.speedLevel - 1) * 0.04);
+        this.lecturerAttackTimer = baseInterval + this.trackRng() * 0.45;
+        const primaryLane = this.targetLane;
+        this.bossLane = primaryLane;
+        const attackLanes: number[] = [primaryLane];
+        const isStorm = this.bossAttackCycle % 2 === 0 || this.bossRound >= 2 || this.bossFaceOffTimer < 7;
+        if (isStorm) {
+          const otherLanes = [0, 1, 2].filter((l) => l !== primaryLane);
+          attackLanes.push(otherLanes[Math.floor(this.trackRng() * otherLanes.length)]);
+        }
 
-        if (patternRoll === 2) {
-          // Sweeping Low Red Laser Beam — jump over it!
-          this.lecturerAttackTimer = baseInterval + 1.4;
-          const dir: 1 | -1 = this.trackRng() < 0.5 ? 1 : -1;
-          const startX = dir === 1 ? -4.4 : 4.4;
+        for (const attackLane of attackLanes) {
+          const projMesh = createLecturerProjectile();
+          projMesh.position.set(LANE_X[attackLane], 1.15, 4.1);
+          this.scene.add(projMesh);
           const warnMesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(8.8, 0.9),
-            new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.42, depthWrite: false }),
+            new THREE.PlaneGeometry(1.9, 8.6),
+            new THREE.MeshBasicMaterial({
+              color: 0xef4444,
+              transparent: true,
+              opacity: 0.36,
+              depthWrite: false,
+            }),
           );
           warnMesh.rotation.x = -Math.PI / 2;
-          warnMesh.position.set(0, 0.05, 0.0);
+          warnMesh.position.set(LANE_X[attackLane], 0.04, 0.2);
           this.scene.add(warnMesh);
-          const beamMesh = new THREE.Mesh(
-            new THREE.BoxGeometry(8.8, 0.28, 0.34),
-            new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.0 }),
-          );
-          beamMesh.position.set(startX, 0.48, 0.0);
-          this.scene.add(beamMesh);
-          this.bossLaser = { phase: 'warn', timer: 0.92, sweepX: startX, dir, warnMesh, beamMesh, hit: false };
-          soundEngine.playLaserCharge();
-          this.flashCounter += 1;
-          this.pendingFlash = { id: this.flashCounter, color: 'red' };
-          this.triggerToast('LASER SWEEP! JUMP!', 'red');
-        } else {
-          this.lecturerAttackTimer = baseInterval + this.trackRng() * 0.45;
-          const primaryLane = this.targetLane;
-          this.bossLane = primaryLane;
-          const attackLanes: number[] = [primaryLane];
-          const isStorm = patternRoll === 0 || this.bossRound >= 2 || this.bossFaceOffTimer < 7;
-          if (isStorm) {
-            const otherLanes = [0, 1, 2].filter((l) => l !== primaryLane);
-            attackLanes.push(otherLanes[Math.floor(this.trackRng() * otherLanes.length)]);
-          }
-
-          for (const attackLane of attackLanes) {
-            const projMesh = createLecturerProjectile();
-            projMesh.position.set(LANE_X[attackLane], 1.15, 4.1);
-            this.scene.add(projMesh);
-            const warnMesh = new THREE.Mesh(
-              new THREE.PlaneGeometry(1.9, 8.6),
-              new THREE.MeshBasicMaterial({
-                color: 0xef4444,
-                transparent: true,
-                opacity: 0.36,
-                depthWrite: false,
-              }),
-            );
-            warnMesh.rotation.x = -Math.PI / 2;
-            warnMesh.position.set(LANE_X[attackLane], 0.04, 0.2);
-            this.scene.add(warnMesh);
-            this.projectiles.push({
-              lane: attackLane,
-              z: 4.1,
-              y: 1.15,
-              windup: isStorm ? 0.72 : 0.78,
-              mesh: projMesh,
-              warnMesh,
-              hit: false,
-            });
-          }
-          soundEngine.playTrotroHorn();
-          this.triggerToast(isStorm ? 'PAPER STORM! DODGE!' : 'EXAM PAPER! DODGE!', 'red');
+          this.projectiles.push({
+            lane: attackLane,
+            z: 4.1,
+            y: 1.15,
+            windup: isStorm ? 0.72 : 0.78,
+            mesh: projMesh,
+            warnMesh,
+            hit: false,
+          });
         }
+        soundEngine.playTrotroHorn();
+        this.triggerToast(isStorm ? 'PAPER STORM! DODGE!' : 'EXAM PAPER! DODGE!', 'red');
       }
 
       // End Boss Face-Off when timer runs out (Lecturer retreats)
@@ -3726,59 +3688,6 @@ export class CampusRunnerEngine {
       this.lecturer.root.rotation.set(0, 0, 0);
       this.lecturer.root.visible = this.lecturer.root.position.z <= 8.9;
       this.animateRunner(this.lecturer, this.runCycle + 0.5, 0, false, true);
-    }
-
-    // Update Sweeping Boss Laser
-    if (this.bossLaser) {
-      const laser = this.bossLaser;
-      laser.timer -= dt;
-      if (laser.phase === 'warn') {
-        const wMat = laser.warnMesh.material as THREE.MeshBasicMaterial;
-        wMat.opacity = 0.25 + Math.abs(Math.sin(timeSec * 28)) * 0.45;
-        if (laser.timer <= 0) {
-          laser.phase = 'sweep';
-          laser.timer = 0.65;
-          (laser.beamMesh.material as THREE.MeshBasicMaterial).opacity = 0.96;
-          laser.beamMesh.position.set(0, 0.48, 0);
-          laser.warnMesh.visible = false;
-        }
-      } else {
-        // Active horizontal laser pulse spanning the track at ankle height — jump cleanly clears it!
-        const pulse = 0.88 + Math.sin(timeSec * 36) * 0.12;
-        laser.beamMesh.scale.y = pulse;
-        if (!laser.hit && this.invulnTimer <= 0 && this.playerY < 0.78) {
-          laser.hit = true;
-          if (this.bossFaceOff) this.bossHitsTakenThisFight += 1;
-          if (this.activeShield) {
-            this.activeShield = null;
-            this.shieldAuraBubble.visible = false;
-            this.invulnTimer = 1.0;
-            soundEngine.playPowerUpEnd();
-            this.triggerToast('SHIELD BLOCKED LASER!', 'green');
-          } else if (this.activeHoverboard) {
-            this.activeHoverboard = null;
-            this.hoverboardMesh.visible = false;
-            this.invulnTimer = 1.0;
-            soundEngine.playPowerUpEnd();
-            this.triggerToast('BOARD JUMPED LASER!', 'gold');
-          } else {
-            this.handleObstacleHit();
-          }
-        }
-        if (laser.timer <= 0) {
-          if (!laser.hit && this.bossFaceOff) {
-            this.score += Math.round(90 * skinMult);
-            this.triggerToast('LASER CLEARED! +90', 'green');
-          }
-          this.scene.remove(laser.warnMesh);
-          laser.warnMesh.geometry.dispose();
-          (laser.warnMesh.material as THREE.Material).dispose();
-          this.scene.remove(laser.beamMesh);
-          laser.beamMesh.geometry.dispose();
-          (laser.beamMesh.material as THREE.Material).dispose();
-          this.bossLaser = null;
-        }
-      }
     }
 
     // Update Counter-Attack Orbs sliding toward the player during Face-Off
@@ -4050,6 +3959,9 @@ export class CampusRunnerEngine {
         minZ = chunk.z;
       }
       chunk.group.position.z = chunk.z;
+      if (this.isMobile) {
+        chunk.group.visible = chunk.z > -112 && chunk.z < 28;
+      }
     }
 
     // Move Campus Gates & show campus + hall names once player enters the area
@@ -4307,7 +4219,7 @@ export class CampusRunnerEngine {
       if (!col.collected && !collectedNow && Math.abs(col.z) < 0.95) {
         const dx = Math.abs(this.playerX - col.mesh.position.x);
         const dy = Math.abs(playerCenterY - col.mesh.position.y);
-        if (dx < 1.08 && dy < 1.05) {
+        if (dx < 1.1 && dy < 1.28) {
           collectedNow = true;
         }
       }
@@ -4390,15 +4302,6 @@ export class CampusRunnerEngine {
       disposeObject3D(s.mesh);
     }
     this.counterShots = [];
-    if (this.bossLaser) {
-      this.scene.remove(this.bossLaser.warnMesh);
-      this.bossLaser.warnMesh.geometry.dispose();
-      (this.bossLaser.warnMesh.material as THREE.Material).dispose();
-      this.scene.remove(this.bossLaser.beamMesh);
-      this.bossLaser.beamMesh.geometry.dispose();
-      (this.bossLaser.beamMesh.material as THREE.Material).dispose();
-      this.bossLaser = null;
-    }
 
     if (isKo) {
       const koBonus = Math.round(500 * skinMult);
@@ -4783,6 +4686,10 @@ export class CampusRunnerEngine {
         }
       }
 
+      if (this.isMobile && (chunk.z < -68 || chunk.z > 14)) {
+        continue;
+      }
+
       for (let pi = 0; pi < chunk.palmCrowns.length; pi++) {
         const crown = chunk.palmCrowns[pi];
         crown.rotation.z = Math.sin(timeSec * 1.45 + ci * 0.9 + pi * 1.3) * 0.055;
@@ -4983,11 +4890,11 @@ export class CampusRunnerEngine {
 
     lerpHex(this.hemiLight.color, a.hemiSky, b.hemiSky);
     lerpHex(this.hemiLight.groundColor, a.hemiGround, b.hemiGround);
-    const mobileLightBoost = this.isMobile ? 1.24 : 1.0;
+    const mobileLightBoost = this.isMobile ? 1.38 : 1.0;
     this.hemiLight.intensity = THREE.MathUtils.lerp(a.hemiInt, b.hemiInt, s) * mobileLightBoost;
 
     lerpHex(this.sunLight.color, a.sunColor, b.sunColor);
-    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunInt, b.sunInt, s) * (this.isMobile ? 1.14 : 1.0);
+    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunInt, b.sunInt, s) * (this.isMobile ? 1.2 : 1.0);
     this.sunLight.position.set(
       THREE.MathUtils.lerp(a.sunPos[0], b.sunPos[0], s),
       THREE.MathUtils.lerp(a.sunPos[1], b.sunPos[1], s),
@@ -4998,7 +4905,7 @@ export class CampusRunnerEngine {
     this.rimLight.intensity = THREE.MathUtils.lerp(a.rimInt, b.rimInt, s);
     this.skyUniforms.uNightMix.value = THREE.MathUtils.lerp(a.nightMix, b.nightMix, s);
     this.renderer.toneMappingExposure =
-      THREE.MathUtils.lerp(a.exposure, b.exposure, s) + (this.isMobile ? 0.14 : 0);
+      THREE.MathUtils.lerp(a.exposure, b.exposure, s) + (this.isMobile ? 0.2 : 0);
 
     // Override toward rich tropical twilight when Night Mode event is active
     const nm = this.nightEventBlend;
