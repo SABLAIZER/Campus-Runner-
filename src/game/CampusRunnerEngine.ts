@@ -842,7 +842,7 @@ export class CampusRunnerEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = this.isMobile ? 1.28 : 1.08;
+    this.renderer.toneMappingExposure = this.isMobile ? 1.48 : 1.32;
     const maxPixelRatio = this.isSoftwareGl ? 1 : this.isMobile ? this.mobilePixelRatioCap : 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
@@ -1034,14 +1034,14 @@ export class CampusRunnerEngine {
 
     // Dynamic sunlight rig paired with cool sky hemisphere fill (+ lightweight AmbientLight on mobile for bright, vibrant colors)
     if (this.isMobile) {
-      const mobileAmbient = new THREE.AmbientLight(0xfffaf0, 0.88);
+      const mobileAmbient = new THREE.AmbientLight(0xfffaf0, 1.05);
       this.scene.add(mobileAmbient);
     }
 
-    this.hemiLight = new THREE.HemisphereLight(0xbbe0ff, 0x9c6e46, this.isMobile ? 1.62 : 1.18);
+    this.hemiLight = new THREE.HemisphereLight(0xcbe8ff, 0xa87c54, this.isMobile ? 1.65 : 1.25);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffebb8, this.isMobile ? 2.85 : 2.42);
+    this.sunLight = new THREE.DirectionalLight(0xfff0c8, this.isMobile ? 2.85 : 2.55);
     this.sunLight.position.set(18, 17, -14);
     this.sunLight.castShadow = !this.isSoftwareGl && !this.isMobile;
     const shadowSize = 2048;
@@ -1058,15 +1058,16 @@ export class CampusRunnerEngine {
     this.sunLight.shadow.normalBias = 0.028;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xffcf86, this.isMobile ? 0.95 : 0.85);
+    this.rimLight = new THREE.DirectionalLight(0xffd99c, this.isMobile ? 1.0 : 0.92);
     this.rimLight.position.set(-14, 10, -22);
     this.scene.add(this.rimLight);
 
-    if (!this.isMobile) {
-      const frontFill = new THREE.DirectionalLight(0xdbeafe, 0.58);
-      frontFill.position.set(-6, 9, 14);
-      this.scene.add(frontFill);
-    }
+    const frontFill = new THREE.DirectionalLight(0xe0f2fe, this.isMobile ? 0.56 : 0.65);
+    frontFill.position.set(-6, 9, 14);
+    this.scene.add(frontFill);
+
+    // Apply initial bright daylight palette immediately so the start screen is never dim
+    this.updateDayNightCycle(0);
 
     // Procedural Textures (cap anisotropy on mobile for faster fill rate)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -4973,76 +4974,76 @@ export class CampusRunnerEngine {
   }
 
   private updateDayNightCycle(cycleSec: number): void {
-    // 4 keyframes looping across DAY_CYCLE_DURATION (96s):
-    // 0: Golden Hour -> 1: Sunset -> 2: Starlit Night -> 3: Crisp Morning
+    // 4 vivid, well-lit keyframes looping across DAY_CYCLE_DURATION (96s):
+    // 0: Golden Hour -> 1: Bright Morning -> 2: Warm Sunset -> 3: Vivid Twilight
     const keyframes = [
       {
         label: 'Golden Hour',
         zenith: 0x3b82f6,
-        mid: 0x8ed1fc,
-        horizon: 0xfde2b8,
-        ground: 0xd9ad82,
-        sunColor: 0xffe09c,
-        hemiSky: 0xc2e2ff,
-        hemiGround: 0x9c6d48,
-        hemiInt: 1.22,
-        sunInt: 2.55,
-        rimInt: 0.92,
+        mid: 0x93d5fd,
+        horizon: 0xfee7c2,
+        ground: 0xe3ba91,
+        sunColor: 0xffe4a8,
+        hemiSky: 0xcce8ff,
+        hemiGround: 0xa8784e,
+        hemiInt: 1.28,
+        sunInt: 2.65,
+        rimInt: 0.96,
         nightMix: 0.0,
         lampGlow: 0.35,
         sunPos: [18, 17, -14],
-        exposure: 1.18,
-      },
-      {
-        label: 'Sunset',
-        zenith: 0x263870,
-        mid: 0xa64e70,
-        horizon: 0xffa066,
-        ground: 0x7d453a,
-        sunColor: 0xff9a57,
-        hemiSky: 0xe6938c,
-        hemiGround: 0x5c3c34,
-        hemiInt: 0.96,
-        sunInt: 2.05,
-        rimInt: 1.12,
-        nightMix: 0.28,
-        lampGlow: 1.35,
-        sunPos: [20, 6.5, -18],
-        exposure: 1.1,
-      },
-      {
-        label: 'Night',
-        zenith: 0x0b1630,
-        mid: 0x162952,
-        horizon: 0x253b6e,
-        ground: 0x131d36,
-        sunColor: 0xdbeafe,
-        hemiSky: 0x4c6fb8,
-        hemiGround: 0x243047,
-        hemiInt: 0.72,
-        sunInt: 1.1,
-        rimInt: 0.65,
-        nightMix: 1.0,
-        lampGlow: 2.6,
-        sunPos: [-16, 15, -16],
-        exposure: 1.02,
+        exposure: 1.28,
       },
       {
         label: 'Morning',
         zenith: 0x2563eb,
         mid: 0x7dd3fc,
         horizon: 0xf0f9ff,
-        ground: 0xa8c0d4,
-        sunColor: 0xfff8dc,
+        ground: 0xb8d0e4,
+        sunColor: 0xfff9e2,
         hemiSky: 0xe0f2fe,
-        hemiGround: 0x8d7f6c,
-        hemiInt: 1.28,
-        sunInt: 2.48,
-        rimInt: 0.85,
+        hemiGround: 0x998b78,
+        hemiInt: 1.32,
+        sunInt: 2.58,
+        rimInt: 0.88,
         nightMix: 0.0,
         lampGlow: 0.25,
         sunPos: [-18, 16, -12],
-        exposure: 1.18,
+        exposure: 1.28,
+      },
+      {
+        label: 'Sunset',
+        zenith: 0x3b5998,
+        mid: 0xc46b88,
+        horizon: 0xffb380,
+        ground: 0x9c5e4e,
+        sunColor: 0xffb370,
+        hemiSky: 0xf2b0a8,
+        hemiGround: 0x754e42,
+        hemiInt: 1.12,
+        sunInt: 2.25,
+        rimInt: 1.12,
+        nightMix: 0.16,
+        lampGlow: 1.25,
+        sunPos: [20, 8.5, -18],
+        exposure: 1.24,
+      },
+      {
+        label: 'Twilight',
+        zenith: 0x1e3a6e,
+        mid: 0x3b5b96,
+        horizon: 0x5c7db5,
+        ground: 0x2b3d61,
+        sunColor: 0xe2eeff,
+        hemiSky: 0x7ba1e0,
+        hemiGround: 0x3c4d6b,
+        hemiInt: 0.98,
+        sunInt: 1.55,
+        rimInt: 0.82,
+        nightMix: 0.72,
+        lampGlow: 2.6,
+        sunPos: [-16, 15, -16],
+        exposure: 1.2,
       },
     ];
 
@@ -5071,11 +5072,11 @@ export class CampusRunnerEngine {
 
     lerpHex(this.hemiLight.color, a.hemiSky, b.hemiSky);
     lerpHex(this.hemiLight.groundColor, a.hemiGround, b.hemiGround);
-    const mobileLightBoost = this.isMobile ? 1.44 : 1.05;
+    const mobileLightBoost = this.isMobile ? 1.42 : 1.08;
     this.hemiLight.intensity = THREE.MathUtils.lerp(a.hemiInt, b.hemiInt, s) * mobileLightBoost;
 
     lerpHex(this.sunLight.color, a.sunColor, b.sunColor);
-    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunInt, b.sunInt, s) * (this.isMobile ? 1.24 : 1.05);
+    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunInt, b.sunInt, s) * (this.isMobile ? 1.24 : 1.08);
     this.sunLight.position.set(
       THREE.MathUtils.lerp(a.sunPos[0], b.sunPos[0], s),
       THREE.MathUtils.lerp(a.sunPos[1], b.sunPos[1], s),
@@ -5086,22 +5087,22 @@ export class CampusRunnerEngine {
     this.rimLight.intensity = THREE.MathUtils.lerp(a.rimInt, b.rimInt, s);
     this.skyUniforms.uNightMix.value = THREE.MathUtils.lerp(a.nightMix, b.nightMix, s);
     this.renderer.toneMappingExposure =
-      THREE.MathUtils.lerp(a.exposure, b.exposure, s) + (this.isMobile ? 0.24 : 0.08);
+      THREE.MathUtils.lerp(a.exposure, b.exposure, s) + (this.isMobile ? 0.24 : 0.12);
 
-    // Override toward rich tropical twilight when Night Mode event is active
+    // Override toward luminous twilight when Night Mode event is active (scale softly, never collapse mobile light!)
     const nm = this.nightEventBlend;
     if (nm > 0.005) {
-      _tmpColorA.setHex(0x020617);
-      this.skyUniforms.uZenith.value.lerp(_tmpColorA, nm * 0.88);
-      _tmpColorA.setHex(0x0f172a);
-      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, nm * 0.85);
-      _tmpColorA.setHex(0x1e293b);
-      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, nm * 0.82);
-      _tmpColorA.setHex(0x0f172a);
-      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, nm * 0.8);
-      this.skyUniforms.uNightMix.value = Math.max(this.skyUniforms.uNightMix.value, nm);
-      this.sunLight.intensity = THREE.MathUtils.lerp(this.sunLight.intensity, 0.72, nm * 0.85);
-      this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, 0.56, nm * 0.82);
+      _tmpColorA.setHex(0x172554);
+      this.skyUniforms.uZenith.value.lerp(_tmpColorA, nm * 0.72);
+      _tmpColorA.setHex(0x274078);
+      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, nm * 0.7);
+      _tmpColorA.setHex(0x3b5998);
+      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, nm * 0.68);
+      _tmpColorA.setHex(0x1e2e52);
+      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, nm * 0.65);
+      this.skyUniforms.uNightMix.value = Math.max(this.skyUniforms.uNightMix.value, nm * 0.85);
+      this.sunLight.intensity *= 1 - nm * 0.34;
+      this.hemiLight.intensity *= 1 - nm * 0.24;
     }
 
     const lampGlow = Math.max(THREE.MathUtils.lerp(a.lampGlow, b.lampGlow, s), nm * 3.1);
@@ -5110,64 +5111,63 @@ export class CampusRunnerEngine {
     }
 
     // Blend sky, fog, and lighting smoothly with active Tropical Rain / Harmattan storm
+    // IMPORTANT: scale intensities proportionally so mobile brightness never collapses!
     const rInt = this.rainIntensity;
     const hInt = this.harmattanIntensity;
     const flash = this.lightningFlash;
 
     if (rInt > 0.002) {
-      _tmpColorA.setHex(0x1b2b3d);
-      this.skyUniforms.uZenith.value.lerp(_tmpColorA, rInt * 0.78);
-      _tmpColorA.setHex(0x364d63);
-      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, rInt * 0.76);
-      _tmpColorA.setHex(0x6d8296);
-      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, rInt * 0.74);
-      _tmpColorA.setHex(0x465361);
-      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, rInt * 0.72);
-      _tmpColorA.setHex(0xa8c4de);
-      this.sunLight.color.lerp(_tmpColorA, rInt * 0.65);
-      _tmpColorA.setHex(0x8faac4);
-      this.hemiLight.color.lerp(_tmpColorA, rInt * 0.6);
-      this.sunLight.intensity *= 1 - rInt * 0.42;
-      this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, 0.86, rInt * 0.65);
-      this.rimLight.intensity *= 1 - rInt * 0.35;
-      this.renderer.toneMappingExposure -= rInt * 0.08;
+      _tmpColorA.setHex(0x476887);
+      this.skyUniforms.uZenith.value.lerp(_tmpColorA, rInt * 0.58);
+      _tmpColorA.setHex(0x6c8dab);
+      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, rInt * 0.55);
+      _tmpColorA.setHex(0x9fb8cf);
+      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, rInt * 0.55);
+      _tmpColorA.setHex(0x7c93a8);
+      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, rInt * 0.5);
+      _tmpColorA.setHex(0xcbe2f5);
+      this.sunLight.color.lerp(_tmpColorA, rInt * 0.45);
+      _tmpColorA.setHex(0xb8d4ed);
+      this.hemiLight.color.lerp(_tmpColorA, rInt * 0.42);
+      this.sunLight.intensity *= 1 - rInt * 0.18;
+      this.hemiLight.intensity *= 1 - rInt * 0.1;
+      this.rimLight.intensity *= 1 - rInt * 0.15;
     }
 
     if (hInt > 0.002) {
-      _tmpColorA.setHex(0x8d6947);
-      this.skyUniforms.uZenith.value.lerp(_tmpColorA, hInt * 0.8);
       _tmpColorA.setHex(0xb88b5a);
-      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, hInt * 0.82);
-      _tmpColorA.setHex(0xd8a96f);
-      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, hInt * 0.85);
-      _tmpColorA.setHex(0xb2814c);
-      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, hInt * 0.8);
-      _tmpColorA.setHex(0xf2c58a);
-      this.sunLight.color.lerp(_tmpColorA, hInt * 0.75);
-      _tmpColorA.setHex(0xd9b382);
-      this.hemiLight.color.lerp(_tmpColorA, hInt * 0.7);
-      _tmpColorA.setHex(0x7c5732);
-      this.hemiLight.groundColor.lerp(_tmpColorA, hInt * 0.7);
-      this.sunLight.intensity *= 1 - hInt * 0.28;
-      this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, 0.96, hInt * 0.55);
-      this.renderer.toneMappingExposure -= hInt * 0.04;
+      this.skyUniforms.uZenith.value.lerp(_tmpColorA, hInt * 0.58);
+      _tmpColorA.setHex(0xdcb07a);
+      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, hInt * 0.58);
+      _tmpColorA.setHex(0xf2cb94);
+      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, hInt * 0.62);
+      _tmpColorA.setHex(0xd4a26a);
+      this.skyUniforms.uGroundHaze.value.lerp(_tmpColorA, hInt * 0.58);
+      _tmpColorA.setHex(0xffd89c);
+      this.sunLight.color.lerp(_tmpColorA, hInt * 0.5);
+      _tmpColorA.setHex(0xebd0a2);
+      this.hemiLight.color.lerp(_tmpColorA, hInt * 0.45);
+      _tmpColorA.setHex(0x9e7142);
+      this.hemiLight.groundColor.lerp(_tmpColorA, hInt * 0.45);
+      this.sunLight.intensity *= 1 - hInt * 0.12;
+      this.hemiLight.intensity *= 1 - hInt * 0.06;
     }
 
     if (flash > 0.01) {
-      _tmpColorA.setHex(0xe2eeff);
-      this.skyUniforms.uZenith.value.lerp(_tmpColorA, flash * 0.55);
-      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, flash * 0.5);
-      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, flash * 0.42);
-      this.hemiLight.intensity += flash * 1.1;
-      this.renderer.toneMappingExposure += flash * 0.16;
+      _tmpColorA.setHex(0xeef6ff);
+      this.skyUniforms.uZenith.value.lerp(_tmpColorA, flash * 0.48);
+      this.skyUniforms.uMidSky.value.lerp(_tmpColorA, flash * 0.44);
+      this.skyUniforms.uHorizon.value.lerp(_tmpColorA, flash * 0.36);
+      this.hemiLight.intensity += flash * 0.85;
+      this.renderer.toneMappingExposure += flash * 0.14;
     }
 
     this.bgColorRef.copy(this.skyUniforms.uHorizon.value);
     this.fogRef.color.copy(this.skyUniforms.uHorizon.value);
-    const fogNear = 44 - rInt * 16 - hInt * 20;
-    const fogFar = 134 - rInt * 36 - hInt * 46;
-    this.fogRef.near = Math.max(22, fogNear);
-    this.fogRef.far = Math.max(76, fogFar);
+    const fogNear = 46 - rInt * 12 - hInt * 14;
+    const fogFar = 138 - rInt * 28 - hInt * 32;
+    this.fogRef.near = Math.max(26, fogNear);
+    this.fogRef.far = Math.max(88, fogFar);
 
     const dustMat = this.dustPoints.material as THREE.PointsMaterial;
     dustMat.opacity = Math.max(0.06, 0.45 * (1 - rInt * 0.9 - hInt * 0.55));
@@ -5322,9 +5322,9 @@ export class CampusRunnerEngine {
   private updateWeather(dt: number, roadSpeed: number, timeSec: number): void {
     this.weatherTime = (this.weatherTime + dt) % WEATHER_CYCLE_DURATION;
     let nextWeather: WeatherKind = 'clear';
-    if (this.weatherTime >= 18 && this.weatherTime < 46) {
+    if (this.weatherTime >= 28 && this.weatherTime < 44) {
       nextWeather = 'rain';
-    } else if (this.weatherTime >= 64) {
+    } else if (this.weatherTime >= 68 && this.weatherTime < 84) {
       nextWeather = 'harmattan';
     }
 
