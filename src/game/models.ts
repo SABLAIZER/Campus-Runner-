@@ -2104,27 +2104,39 @@ export function createJumpPadMesh(): THREE.Group {
   const group = new THREE.Group();
   const baseMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
-    roughness: 0.45,
-    metalness: 0.5,
+    roughness: 0.38,
+    metalness: 0.55,
   });
-  const glowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
-  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.6,
+    roughness: 0.2,
+    metalness: 0.3,
+  });
+  const arrowMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xfacc15,
+    emissiveIntensity: 1.15,
+    roughness: 0.22,
+  });
 
   const pad = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.12, 2.6), baseMat);
   pad.position.set(0, 0.06, 0);
   group.add(pad);
 
-  const rim = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.06, 2.74), glowMat);
-  rim.position.set(0, 0.03, 0);
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.07, 2.78), glowMat);
+  rim.position.set(0, 0.035, 0);
   group.add(rim);
 
-  for (const dz of [0.65, 0, -0.65]) {
+  for (const dz of [0.68, 0, -0.68]) {
     const chev = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.65, 3), arrowMat);
     chev.rotation.x = -Math.PI / 2;
     chev.scale.set(1.2, 0.25, 0.85);
-    chev.position.set(0, 0.16, dz);
+    chev.position.set(0, 0.17, dz);
     group.add(chev);
   }
+  group.userData.stripMat = glowMat;
   return group;
 }
 
@@ -2133,20 +2145,38 @@ export function createCoinFeverArch(): THREE.Group {
   const pillarMat = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     emissive: 0xd97706,
-    emissiveIntensity: 0.55,
-    metalness: 0.6,
-    roughness: 0.28,
+    emissiveIntensity: 0.6,
+    metalness: 0.65,
+    roughness: 0.25,
   });
-  const bannerMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  const bannerMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xfacc15,
+    emissiveIntensity: 0.85,
+    roughness: 0.22,
+    metalness: 0.45,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x059669,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.4,
+    roughness: 0.3,
+  });
 
   for (const sx of [-4.25, 4.25]) {
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 4.8, 10), pillarMat);
     pillar.position.set(sx, 2.4, 0);
     group.add(pillar);
+    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), bannerMat);
+    beacon.position.set(sx, 5.25, 0);
+    group.add(beacon);
   }
-  const topBar = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.55, 0.45), bannerMat);
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.58, 0.48), bannerMat);
   topBar.position.set(0, 4.75, 0);
   group.add(topBar);
+  const accentStrip = new THREE.Mesh(new THREE.BoxGeometry(9.06, 0.14, 0.52), trimMat);
+  accentStrip.position.set(0, 4.46, 0);
+  group.add(accentStrip);
   return group;
 }
 

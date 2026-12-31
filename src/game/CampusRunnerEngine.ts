@@ -203,13 +203,6 @@ interface ActiveFeverArch {
   announced: boolean;
 }
 
-interface GhostSample {
-  t: number;
-  x: number;
-  y: number;
-  s: 0 | 1; // sliding flag
-}
-
 interface CampusChunk {
   group: THREE.Group;
   z: number;
@@ -375,9 +368,6 @@ const MAX_COIN_COMBO = 5;
 const MOVING_TROTRO_EXTRA_SPEED = 12.5;
 const OKADA_EXTRA_SPEED = 15.8;
 const JUMP_PAD_VELOCITY = 13.0;
-const PB_GHOST_KEY = 'campus_runner_pb_ghost_v1';
-const GHOST_SAMPLE_INTERVAL = 0.15;
-const GHOST_MAX_SAMPLES = 1800;
 
 const CAMPUS_ZONES: {
   name: string;
@@ -570,12 +560,6 @@ export class CampusRunnerEngine {
   private feverArches: ActiveFeverArch[] = [];
   private wavesSinceFever = 0;
   private wavesSinceJumpPad = 0;
-  private ghostSamplesRecording: GhostSample[] = [];
-  private ghostRecordTimer = 0;
-  private pbGhostSamples: GhostSample[] = [];
-  private pbGhostRig: CharacterRig | null = null;
-  private pbGhostLabelSprite: THREE.Sprite | null = null;
-  private pbGhostLabelTex: THREE.CanvasTexture | null = null;
   private campusGates: {
     mesh: THREE.Group;
     tex: THREE.CanvasTexture;
@@ -1758,7 +1742,6 @@ export class CampusRunnerEngine {
     this.lecturer.root.position.set(0, 0, 3.0);
     this.paused = false;
     this.phase = 'playing';
-    this.initPbGhostForRun();
     soundEngine.startMusic('play', true);
     this.triggerBanner('RUN! DODGE THE LECTURER!');
     this.pushHud(true);
@@ -2050,9 +2033,6 @@ export class CampusRunnerEngine {
     this.feverArches = [];
     this.wavesSinceFever = 0;
     this.wavesSinceJumpPad = 0;
-    this.clearPbGhost();
-    this.ghostSamplesRecording = [];
-    this.ghostRecordTimer = 0;
     for (const p of this.particles) {
       p.mesh.visible = false;
       this.particlePool.push(p.mesh);
@@ -3612,24 +3592,6 @@ export class CampusRunnerEngine {
     const isSliding = this.slideTimer > 0 && this.isGrounded;
     this.animateRunner(this.player, this.runCycle, this.playerY, isSliding, false);
 
-    // Record & replay Personal Best Ghost in solo runs
-    if (!this.raceActive) {
-      this.ghostRecordTimer += dt;
-      if (
-        this.ghostRecordTimer >= GHOST_SAMPLE_INTERVAL &&
-        this.ghostSamplesRecording.length < GHOST_MAX_SAMPLES
-      ) {
-        this.ghostRecordTimer = 0;
-        this.ghostSamplesRecording.push({
-          t: Math.round(this.elapsedSeconds * 100) / 100,
-          x: Math.round(this.playerX * 100) / 100,
-          y: Math.round(this.playerY * 100) / 100,
-          s: isSliding ? 1 : 0,
-        });
-      }
-      this.updatePbGhostPlayback(timeSec);
-    }
-
     if (this.lecturerCloseTimer > 0) this.lecturerCloseTimer -= dt;
 
     // Trigger Sonic-vs-Eggman style Lecturer Boss Face-Off (solo mode only, after a long run)
@@ -3976,7 +3938,6 @@ export class CampusRunnerEngine {
           this.spawnBurst(this.playerX, 1.5, 0, 'gold', 30);
           if (this.score > this.bestScore) {
             this.bestScore = this.score;
-            this.savePbGhostRecording();
             try {
               localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
             } catch {
@@ -4536,7 +4497,6 @@ export class CampusRunnerEngine {
       soundEngine.playGameOver();
       if (this.score > this.bestScore) {
         this.bestScore = this.score;
-        this.savePbGhostRecording();
         try {
           localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
         } catch {
@@ -5596,146 +5556,7 @@ export class CampusRunnerEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
   }
 
-  private initPbGhostForRun(): void {
-    this.clearPbGhost();
-    if (this.raceActive) return;
-    try {
-      const raw = localStorage.getItem(PB_GHOST_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed) || parsed.length < 4) return;
-      const valid: GhostSample[] = [];
-      for (const item of parsed) {
-        if (
-          item &&
-          typeof item === 'object' &&
-          typeof (item as GhostSample).t === 'number' &&
-          typeof (item as GhostSample).x === 'number' &&
-          typeof (item as GhostSample).y === 'number'
-        ) {
-          valid.push({
-            t: (item as GhostSample).t,
-            x: (item as GhostSample).x,
-            y: (item as GhostSample).y,
-            s: (item as GhostSample).s === 1 ? 1 : 0,
-          });
-        }
-      }
-      if (valid.length < 4) return;
-      this.pbGhostSamples = valid;
-      const rig = createPlayerRig(this.textures, this.selectedCharacter, this.selectedOutfit);
-      rig.root.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          const cloned = mats.map((m) => {
-            const cm = m.clone() as THREE.MeshStandardMaterial;
-            cm.transparent = true;
-            cm.opacity = 0.42;
-            cm.depthWrite = false;
-            if ('color' in cm && cm.color) {
-              cm.color.lerp(new THREE.Color(0x22d3ee), 0.55);
-            }
-            if ('emissive' in cm && cm.emissive) {
-              cm.emissive.setHex(0x0891b2);
-              cm.emissiveIntensity = 0.45;
-            }
-            return cm;
-          });
-          obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-        }
-      });
-      // Floating "YOUR BEST" label sprite
-      const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 64;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = 'rgba(8, 47, 73, 0.82)';
-        ctx.beginPath();
-        ctx.roundRect(14, 10, 228, 44, 14);
-        ctx.fill();
-        ctx.strokeStyle = '#22d3ee';
-        ctx.lineWidth = 3;
-        ctx.stroke();
-        ctx.font = '800 24px system-ui, -apple-system, sans-serif';
-        ctx.fillStyle = '#a5f3fc';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('YOUR BEST', 128, 33);
-      }
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const spMat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-      const sprite = new THREE.Sprite(spMat);
-      sprite.position.set(0, 2.55, 0);
-      sprite.scale.set(1.9, 0.48, 1);
-      rig.root.add(sprite);
-      rig.root.position.set(0, 0, -1.6);
-      this.scene.add(rig.root);
-      this.pbGhostRig = rig;
-      this.pbGhostLabelSprite = sprite;
-      this.pbGhostLabelTex = tex;
-    } catch {
-      // Ignore malformed saved ghost
-    }
-  }
-
-  private savePbGhostRecording(): void {
-    if (this.raceActive || this.ghostSamplesRecording.length < 4) return;
-    try {
-      localStorage.setItem(PB_GHOST_KEY, JSON.stringify(this.ghostSamplesRecording));
-    } catch {
-      // Ignore storage quota issues
-    }
-  }
-
-  private updatePbGhostPlayback(timeSec: number): void {
-    const rig = this.pbGhostRig;
-    const samples = this.pbGhostSamples;
-    if (!rig || samples.length < 2) return;
-    const last = samples[samples.length - 1];
-    if (this.bossFaceOff || this.elapsedSeconds > last.t) {
-      rig.root.visible = false;
-      return;
-    }
-    rig.root.visible = true;
-    const t = this.elapsedSeconds;
-    const approxIdx = Math.min(
-      samples.length - 2,
-      Math.max(0, Math.floor(t / GHOST_SAMPLE_INTERVAL)),
-    );
-    let idx = approxIdx;
-    while (idx < samples.length - 2 && samples[idx + 1].t < t) idx++;
-    while (idx > 0 && samples[idx].t > t) idx--;
-    const a = samples[idx];
-    const b = samples[Math.min(samples.length - 1, idx + 1)];
-    const span = Math.max(0.001, b.t - a.t);
-    const alpha = THREE.MathUtils.clamp((t - a.t) / span, 0, 1);
-    const gx = THREE.MathUtils.lerp(a.x, b.x, alpha);
-    const gy = THREE.MathUtils.lerp(a.y, b.y, alpha);
-    const gz = -1.55 + Math.sin(timeSec * 2.2) * 0.14;
-    rig.root.position.set(gx, gy, gz);
-    this.animateRunner(rig, this.runCycle * 1.02, gy, a.s === 1, false);
-  }
-
-  private clearPbGhost(): void {
-    if (this.pbGhostRig) {
-      this.scene.remove(this.pbGhostRig.root);
-      disposeObject3D(this.pbGhostRig.root);
-      this.pbGhostRig = null;
-    }
-    if (this.pbGhostLabelTex) {
-      this.pbGhostLabelTex.dispose();
-      this.pbGhostLabelTex = null;
-    }
-    this.pbGhostLabelSprite = null;
-    this.pbGhostSamples = [];
-  }
-
   public dispose(): void {
-    this.clearPbGhost();
     for (const pad of this.jumpPads) {
       this.scene.remove(pad.mesh);
       disposeObject3D(pad.mesh);

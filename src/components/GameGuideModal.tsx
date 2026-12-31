@@ -233,9 +233,9 @@ const MODE_ITEMS: GuideItem[] = [
     tone: 'sky',
   },
   {
-    title: 'Your Best Ghost & Campus Battle',
-    tag: 'PB GHOST',
-    desc: 'In solo runs, a translucent cyan ghost replays your Personal Best run! Pick your Ghana university inside Ranks → Schools Battle so every run counts.',
+    title: 'Weekly Campus Battle',
+    tag: '6 SCHOOLS',
+    desc: 'Pick your Ghana university inside Ranks → Schools Battle so every finished run adds points to your school’s weekly total.',
     icon: Flag,
     tone: 'emerald',
   },
